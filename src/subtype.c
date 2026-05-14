@@ -397,9 +397,9 @@ static void restore_env(jl_stenv_t *e, jl_savedenv_t *se, int root) JL_NOTSAFEPO
 // quickly test that two types are identical
 static int obviously_egal(jl_value_t *a, jl_value_t *b) JL_NOTSAFEPOINT
 {
-    if (a == (jl_value_t*)jl_typeofbottom_type->super)
+    if (a == (jl_value_t*)jl_typeofbottom_type->supers)
         a = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, itself
-    if (b == (jl_value_t*)jl_typeofbottom_type->super)
+    if (b == (jl_value_t*)jl_typeofbottom_type->supers)
         b = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, itself
     if (a == b) return 1;
     if (jl_typeof(a) != jl_typeof(b)) return 0;
@@ -436,9 +436,9 @@ static int obviously_egal(jl_value_t *a, jl_value_t *b) JL_NOTSAFEPOINT
 
 static int obviously_unequal(jl_value_t *a, jl_value_t *b)
 {
-    if (a == (jl_value_t*)jl_typeofbottom_type->super)
+    if (a == (jl_value_t*)jl_typeofbottom_type->supers)
         a = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, itself
-    if (b == (jl_value_t*)jl_typeofbottom_type->super)
+    if (b == (jl_value_t*)jl_typeofbottom_type->supers)
         b = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, itself
     if (a == b)
         return 0;
@@ -560,11 +560,11 @@ int obviously_disjoint(jl_value_t *a, jl_value_t *b, int specificity)
         if (ad->name != bd->name) {
             jl_datatype_t *temp = ad;
             while (temp != jl_any_type && temp->name != bd->name)
-                temp = temp->super;
+                temp = temp->supers;
             if (temp == jl_any_type) {
                 temp = bd;
                 while (temp != jl_any_type && temp->name != ad->name)
-                    temp = temp->super;
+                    temp = temp->supers;
                 if (temp == jl_any_type)
                     return 1;
                 bd = temp;
@@ -1577,7 +1577,7 @@ static int subtype(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int param)
             return 1;
         jl_datatype_t *xd = (jl_datatype_t*)ux, *yd = (jl_datatype_t*)uy;
         while (xd != NULL && xd != jl_any_type && xd->name != yd->name) {
-            xd = xd->super;
+            xd = xd->supers;
         }
         if (xd == jl_any_type)
             return 0;
@@ -1610,7 +1610,7 @@ static int subtype(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int param)
             jl_value_t *tp0 = jl_tparam0(yd);
             if (!jl_is_typevar(tp0) || !jl_is_kind(x))
                 return 0;
-            // DataType.super is special, so `DataType <: Type{T}` (T free) needs special handling.
+            // DataType.supers is special, so `DataType <: Type{T}` (T free) needs special handling.
             // The answer is true iff `T` has full bounds (as in `Type`), but this needs to
             // be checked at the same depth where `Type{T}` occurs --- the depth of the LHS
             // doesn't matter because it (e.g. `DataType`) doesn't actually contain the variable.
@@ -1618,11 +1618,11 @@ static int subtype(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int param)
             return issub;
         }
         while (xd != jl_any_type && xd->name != yd->name) {
-            if (xd->super == NULL) {
+            if (xd->supers == NULL) {
                 assert(xd->parameters && jl_is_typename(xd->name));
                 jl_errorf("circular type parameter constraint in definition of %s", jl_symbol_name(xd->name->name));
             }
-            xd = xd->super;
+            xd = xd->supers;
         }
         if (xd == jl_any_type) return 0;
         if (xd->name == jl_tuple_typename)
@@ -2029,9 +2029,9 @@ static int obvious_subtype(jl_value_t *x, jl_value_t *y, jl_value_t *y0, int *su
     }
     if (jl_is_unionall(y))
         y = jl_unwrap_unionall(y);
-    if (x == (jl_value_t*)jl_typeofbottom_type->super)
+    if (x == (jl_value_t*)jl_typeofbottom_type->supers)
         x = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, typeof(Union{})
-    if (y == (jl_value_t*)jl_typeofbottom_type->super)
+    if (y == (jl_value_t*)jl_typeofbottom_type->supers)
         y = (jl_value_t*)jl_typeofbottom_type; // supertype(typeof(Union{})) is equal to, although distinct from, typeof(Union{})
     if (x == y || y == (jl_value_t*)jl_any_type) {
         *subtype = 1;
@@ -2140,7 +2140,7 @@ static int obvious_subtype(jl_value_t *x, jl_value_t *y, jl_value_t *y0, int *su
                 }
                 jl_datatype_t *temp = (jl_datatype_t*)x;
                 while (temp->name != ((jl_datatype_t*)y)->name) {
-                    temp = temp->super;
+                    temp = temp->supers;
                     if (temp == NULL) // invalid state during type declaration
                         return 0;
                     if (temp == jl_any_type) {
@@ -3911,8 +3911,8 @@ static jl_value_t *intersect_sub_datatype(jl_datatype_t *xd, jl_datatype_t *yd, 
     // if that attempt fails, then return bottom
     // otherwise return xd (finish_unionall will later handle propagating those constraints)
     assert(e->Loffset == 0);
-    jl_value_t *isuper = R ? intersect((jl_value_t*)yd, (jl_value_t*)xd->super, e, param) :
-                             intersect((jl_value_t*)xd->super, (jl_value_t*)yd, e, param);
+    jl_value_t *isuper = R ? intersect((jl_value_t*)yd, (jl_value_t*)xd->supers, e, param) :
+                             intersect((jl_value_t*)xd->supers, (jl_value_t*)yd, e, param);
     if (isuper == jl_bottom_type)
         return jl_bottom_type;
     return (jl_value_t*)xd;
@@ -4369,11 +4369,11 @@ static jl_value_t *intersect(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int pa
         }
         if (param == 2) return jl_bottom_type;
         while (xd != jl_any_type && xd->name != yd->name)
-            xd = xd->super;
+            xd = xd->supers;
         if (xd == jl_any_type) {
             xd = (jl_datatype_t*)x;
             while (yd != jl_any_type && yd->name != xd->name)
-                yd = yd->super;
+                yd = yd->supers;
             if (yd == jl_any_type)
                 return jl_bottom_type;
             return intersect_sub_datatype((jl_datatype_t*)y, xd, e, 1, param);
@@ -5397,8 +5397,8 @@ int tuple_cmp_typeofbottom(jl_datatype_t *a, jl_datatype_t *b)
         jl_value_t *pa = i < la ? jl_tparam(a, i) : NULL;
         jl_value_t *pb = i < lb ? jl_tparam(b, i) : NULL;
         assert(jl_typeofbottom_type); // for clang-sa
-        int xa = pa == (jl_value_t*)jl_typeofbottom_type || pa == (jl_value_t*)jl_typeofbottom_type->super;
-        int xb = pb == (jl_value_t*)jl_typeofbottom_type || pb == (jl_value_t*)jl_typeofbottom_type->super;
+        int xa = pa == (jl_value_t*)jl_typeofbottom_type || pa == (jl_value_t*)jl_typeofbottom_type->supers;
+        int xb = pb == (jl_value_t*)jl_typeofbottom_type || pb == (jl_value_t*)jl_typeofbottom_type->supers;
         if (xa != xb)
             return xa - xb;
     }
@@ -5561,7 +5561,7 @@ static int type_morespecific_(jl_value_t *a, jl_value_t *b, jl_value_t *a0, jl_v
                     return 0;
                 return ascore > bscore || adiag > bdiag;
             }
-            tta = tta->super; super = 1;
+            tta = tta->supers; super = 1;
         }
         return 0;
     }

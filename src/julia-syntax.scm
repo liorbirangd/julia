@@ -767,10 +767,10 @@
 
 (define (struct-def-expr sig fields mut incomp)
   (receive
-    (name params super) (analyze-type-sig sig)
+    (name params supers) (analyze-type-sig sig)
     (receive
       (params bounds) (sparam-name-bounds params)
-      (struct-def-expr- name params bounds super (flatten-blocks fields) mut incomp))))
+      (struct-def-expr- name params bounds supers (flatten-blocks fields) mut incomp))))
 
 (define (num-non-varargs args)
   (count (lambda (a) (not (vararg? a))) args))
@@ -937,7 +937,7 @@
                               (thismodule) ,name))))
         field-types))
 
-(define (struct-def-expr- name params bounds super fields0 mut incomp)
+(define (struct-def-expr- name params bounds supers fields0 mut incomp)
   (receive
    (fields defs) (separate eventually-decl? fields0)
    (let* ((attrs ())
@@ -980,7 +980,7 @@
               (call (core svec) ,@params)
               (call (core svec) ,@(map quotify field-names))
               (call (core svec) ,@attrs)
-              ,mut ,min-initialized ,super (call (core svec) ,@field-types)))))
+              ,mut ,min-initialized ,supers (call (core svec) ,@field-types)))))
         `(scope-block
           (block
             (hardscope)
@@ -992,7 +992,7 @@
                             (call (core svec) ,@(map quotify field-names))
                             (call (core svec) ,@attrs)
                             ,mut ,min-initialized))
-            (call (core _setsuper!) ,name ,super)
+            (call (core _setsuper!) ,name ,supers)
             (= ,hasprev (&& (call (core isdefinedglobal) (thismodule) (inert ,name) (false)) (call (core _equiv_typedef) (globalref (thismodule) ,name) ,name)))
             (= ,prev (if ,hasprev (globalref (thismodule) ,name) (false)))
             (if ,hasprev
@@ -1025,7 +1025,7 @@
              ,@(if incomp '() `((global ,name)))
              ,@(map (lambda (c) (rewrite-ctor c name params field-names field-types)) defs))))))))
 
-(define (abstract-type-def-expr name params super)
+(define (abstract-type-def-expr name params supers)
   (receive
    (params bounds) (sparam-name-bounds params)
    `(block
@@ -1037,7 +1037,7 @@
        ,@(map (lambda (n v) (make-assignment n (bounds-to-TypeVar v #t))) params bounds)
        (toplevel-only abstract_type)
        (= ,name (call (core _abstracttype) (thismodule) (inert ,name) (call (core svec) ,@params)))
-       (call (core _setsuper!) ,name ,super)
+       (call (core _setsuper!) ,name ,supers)
        (call (core _typebody!) (false) ,name)
        (if (&& (call (core isdefinedglobal) (thismodule) (inert ,name) (false))
                (call (core _equiv_typedef) (globalref (thismodule) ,name) ,name))
@@ -1046,7 +1046,7 @@
        (latestworld)
        (null))))))
 
-(define (primitive-type-def-expr n name params super)
+(define (primitive-type-def-expr n name params supers)
   (receive
    (params bounds) (sparam-name-bounds params)
    `(block
@@ -1058,7 +1058,7 @@
        ,@(map (lambda (n v) (make-assignment n (bounds-to-TypeVar v #t))) params bounds)
        (toplevel-only primitive_type)
        (= ,name (call (core _primitivetype) (thismodule) (inert ,name) (call (core svec) ,@params) ,n))
-       (call (core _setsuper!) ,name ,super)
+       (call (core _setsuper!) ,name ,supers)
        (call (core _typebody!) (false) ,name)
        (if (&& (call (core isdefinedglobal) (thismodule) (inert ,name) (false))
                (call (core _equiv_typedef) (globalref (thismodule) ,name) ,name))
@@ -1073,10 +1073,10 @@
                        (values name '() '(core Any))) ex)
       ((pattern-lambda (curly (-- name (-s)) . params)
                        (values name params '(core Any))) ex)
-      ((pattern-lambda (|<:| (-- name (-s)) super)
-                       (values name '() super)) ex)
-      ((pattern-lambda (|<:| (curly (-- name (-s)) . params) super)
-                       (values name params super)) ex)
+      ((pattern-lambda (|<:| (-- name (-s)) supers)
+                       (values name '() supers)) ex)
+      ((pattern-lambda (|<:| (curly (-- name (-s)) . params) supers)
+                       (values name params supers)) ex)
       (error "invalid type signature")))
 
 ;; normalize ccall first argument to tuple form with basic error checking
@@ -2789,16 +2789,16 @@
    (lambda (e)
      (let ((sig (cadr e)))
        (expand-forms
-        (receive (name params super) (analyze-type-sig sig)
-                 (abstract-type-def-expr name params super)))))
+        (receive (name params supers) (analyze-type-sig sig)
+                 (abstract-type-def-expr name params supers)))))
 
    'primitive
    (lambda (e)
      (let ((sig (cadr e))
            (n   (caddr e)))
        (expand-forms
-        (receive (name params super) (analyze-type-sig sig)
-                 (primitive-type-def-expr n name params super)))))
+        (receive (name params supers) (analyze-type-sig sig)
+                 (primitive-type-def-expr n name params supers)))))
 
    'comparison
    (lambda (e) (expand-forms (expand-compare-chain (cdr e))))
@@ -3780,7 +3780,7 @@ end
 f(x) = yt(x)
 |#
 
-(define (type-for-closure-parameterized name P names fields types super)
+(define (type-for-closure-parameterized name P names fields types supers)
   (let ((n (length P))
         (s (make-ssavalue)))
     `((thunk ,(linearize `(lambda ()
@@ -3790,7 +3790,7 @@ f(x) = yt(x)
                             (call (core svec) ,@(map quotify fields))
                             (call (core svec))
                             (false) ,(length fields)))
-                (call (core _setsuper!) ,s ,super)
+                (call (core _setsuper!) ,s ,supers)
                 (const (globalref (thismodule) ,name) ,s)
                 (call (core _typebody!) (false) ,s (call (core svec) ,@types))
                 (return (null)))))))))
@@ -3799,23 +3799,23 @@ f(x) = yt(x)
 ;; need to fix that in order to handle #265 fully (and use the definitions)
 
 ;; template for generating a closure type with parameters
-;(define (type-for-closure-parameterized name P names fields types super)
+;(define (type-for-closure-parameterized name P names fields types supers)
 ;  (let ((n (length P)))
 ;        `((global ,name)
 ;          (const ,name)
 ;          ,@(map (lambda (p n) `(= ,p (call (core TypeVar) ',n (core Any)))) P names)
 ;          (struct_type ,name (call (core svec) ,@P)
 ;                       (call (core svec) ,@(map quotify fields))
-;                       ,super
+;                       ,supers
 ;                       (call (core svec) ,@types) (false) ,(length fields)))))
 
 ;; ... and without parameters
-;(define (type-for-closure name fields super)
+;(define (type-for-closure name fields supers)
 ;  `((global ,name)
 ;    (const ,name)
 ;    (struct_type ,name (call (core svec))
 ;                 (call (core svec) ,@(map quotify fields))
-;                 ,super
+;                 ,supers
 ;                 (call (core svec) ,@(map (lambda (v) 'Any) fields))
 ;                 (false) ,(length fields))))
 

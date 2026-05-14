@@ -857,19 +857,19 @@ done_fields: ;
     // try to promote itself to be immediate)
     if (s->incremental && jl_is_datatype(v) && immediate && recursive) {
         jl_datatype_t *dt = (jl_datatype_t*)v;
-        void *bp = ptrhash_get(&serialization_order, (void*)dt->super);
+        void *bp = ptrhash_get(&serialization_order, (void*)dt->supers);
         if (bp != (void*)-2) {
-            // if super is already on the stack of things to handle when this returns, do
+            // if supers is already on the stack of things to handle when this returns, do
             // not try to handle it now
-            jl_queue_for_serialization_(s, (jl_value_t*)dt->super, 1, immediate);
+            jl_queue_for_serialization_(s, (jl_value_t*)dt->supers, 1, immediate);
         }
         immediate = 0;
         char *data = (char*)jl_data_ptr(v);
         size_t i, np = layout->npointers;
         for (i = 0; i < np; i++) {
             uint32_t ptr = jl_ptr_offset(t, i);
-            if (ptr * sizeof(jl_value_t*) == offsetof(jl_datatype_t, super))
-                continue; // skip the super field, since it might not be quite validly ordered
+            if (ptr * sizeof(jl_value_t*) == offsetof(jl_datatype_t, supers))
+                continue; // skip the supers field, since it might not be quite validly ordered
             int mutabl = 1;
             jl_value_t *fld = get_replaceable_field(&((jl_value_t**)data)[ptr], mutabl);
             jl_queue_for_serialization_(s, fld, 1, immediate);
@@ -1746,9 +1746,9 @@ static void jl_write_values(jl_serializer_state *s) JL_GC_DISABLED
                         ios_write(s->const_data, (char*)&dyn, sizeof(jl_fielddescdyn_t));
                     }
                 }
-                void *superidx = ptrhash_get(&serialization_order, dt->super);
-                if (s->incremental && superidx != HT_NOTFOUND && from_seroder_entry(superidx) > item && needs_uniquing((jl_value_t*)dt->super, s->query_cache))
-                    arraylist_push(&s->uniquing_super, dt->super);
+                void *superidx = ptrhash_get(&serialization_order, dt->supers);
+                if (s->incremental && superidx != HT_NOTFOUND && from_seroder_entry(superidx) > item && needs_uniquing((jl_value_t*)dt->supers, s->query_cache))
+                    arraylist_push(&s->uniquing_super, dt->supers);
             }
             else if (jl_is_typename(v)) {
                 assert(f == s->s);
