@@ -1861,14 +1861,60 @@ function parse_call_chain(ps::ParseState, mark, is_macrocall=false)
     end
 end
 
-# Parse the `A<:B` part of type definitions like `struct A<:B end`
+# Parse the `A<:B` (or MI: `A<:B,C`) part of type definitions like `struct A<:B end`
 #
 # flisp: parse-subtype-spec
 function parse_subtype_spec(ps::ParseState)
-    # Wart: why isn't the flisp parser more strict here?
-    # <: is the only operator which isn't a syntax error, but
-    # parse_comparison allows all sorts of things.
-    parse_comparison(ps, true)
+    mark = position(ps)
+    if is_reserved_word(peek(ps))
+        # Recovery
+        # struct try end  ==>  (struct (error (try)) (block))
+        name = untokenize(peek(ps))
+        bump(ps)
+        emit(ps, mark, K"error", error="Invalid type name `$name`")
+        return
+    end
+    parse_pipe_lt(ps)
+
+    n_comparisons = 0
+    op_pos = NO_POSITION
+    op_dotted = false
+    (initial_dot, initial_tok) = peek_dotted_op_token(ps)
+    while ((isdot, t) = peek_dotted_op_token(ps); is_prec_comparison(t))
+        n_comparisons += 1
+        op_dotted = isdot
+        op_pos = bump_dotted(ps, isdot, emit_dot_node=true, remap_kind=K"Identifier")
+        parse_pipe_lt(ps)
+    end
+
+    if n_comparisons == 1
+        if is_type_operator(initial_tok, initial_dot) && kind(initial_tok) == K"<:"
+            # Subtype declaration, possibly with multiple parents (MI)
+            # struct A <: B end      ==>  (<: A B)
+            # struct A <: B, C end   ==>  (<: A B C)
+            reset_node!(ps, op_pos, flags=TRIVIA_FLAG)
+            while peek(ps) == K","
+                bump(ps, TRIVIA_FLAG)
+                parse_pipe_lt(ps)
+            end
+            emit(ps, mark, K"<:")
+        elseif is_type_operator(initial_tok, initial_dot)
+            # >: — same as parse_comparison
+            # abstract type A >: B end  ==>  (>: A B)
+            reset_node!(ps, op_pos, flags=TRIVIA_FLAG)
+            emit(ps, mark, kind(initial_tok))
+        else
+            # Other comparison operator — same as parse_comparison
+            # abstract type A < B end  ==>  (call-i A < B)
+            if op_dotted
+                reset_node!(ps, op_pos, kind=K"TOMBSTONE", flags=TRIVIA_FLAG)
+            end
+            emit(ps, mark, op_dotted ? K"dotcall" : K"call", INFIX_FLAG)
+        end
+    elseif n_comparisons > 1
+        # Comparison chain — same as parse_comparison
+        emit(ps, mark, K"comparison")
+    end
 end
 
 # flisp: parse-struct-field

@@ -2138,12 +2138,18 @@ JL_CALLABLE(jl_f__primitivetype)
     return dt->name->wrapper;
 }
 
-static void jl_set_datatype_super(jl_datatype_t *tt, jl_value_t *super)
+static void jl_set_datatype_super(jl_datatype_t *tt, jl_svec_t *supers)
 {
+    size_t n = jl_svec_len(supers);
+    jl_printf(JL_STDERR, "DBG[setsuper] %s <: ", jl_symbol_name(tt->name->name));
+    for (size_t i = 0; i < n; i++) {
+        if (i > 0) jl_printf(JL_STDERR, ", ");
+        jl_static_show(JL_STDERR, jl_svecref(supers, i));
+    }
+    jl_printf(JL_STDERR, "  (n=%zu)\n", n);
     // Check context-specific conditions first, before jl_check_valid_supertype
     // which calls jl_subtype and would crash walking the supertype chain of a
     // type with supers == NULL.
-    jl_svec_t *supers = jl_svec1(super);
     const char *error = NULL;
     if (tt->supers != NULL&&jl_svec_len(tt->supers) >0)
         error = "type already has a supertype";
@@ -2162,7 +2168,8 @@ JL_CALLABLE(jl_f__setsuper)
     JL_NARGS(_setsuper!, 2, 2);
     jl_datatype_t *dt = (jl_datatype_t*)jl_unwrap_unionall(args[0]);
     JL_TYPECHK(_setsuper!, datatype, (jl_value_t*)dt);
-    jl_set_datatype_super(dt, args[1]);
+    JL_TYPECHK(_setsuper!, simplevector, args[1]);
+    jl_set_datatype_super(dt, (jl_svec_t*)args[1]);
     return jl_nothing;
 }
 

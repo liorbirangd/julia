@@ -93,7 +93,8 @@
         ((or (syntactic-op? (car e)) (eq? (car e) '|<:|) (eq? (car e) '|>:|) (eq? (car e) '-->))
          (if (length= e 2)
              (string (car e) (deparse (cadr e)))
-             (string (deparse (cadr e)) " " (car e) " " (deparse (caddr e)))))
+             (string (deparse (cadr e)) " " (car e) " "
+                     (string.join (map deparse (cddr e)) ", "))))
         ((eq? (car e) 'as)
          (string (deparse-import-path (cadr e)) " as " (deparse (caddr e))))
         (else

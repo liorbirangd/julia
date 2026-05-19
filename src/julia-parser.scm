@@ -1325,7 +1325,15 @@
                      " expected \"end\", got \"" t "\""))))
 
 (define (parse-subtype-spec s)
-  (parse-comparison s))
+  (let ((ex (parse-comparison s)))
+    (if (and (pair? ex) (eq? (car ex) '|<:|))
+        (let loop ((result ex))
+          (if (eq? (peek-token s) '|,|)
+              (begin
+                (take-token s)
+                (loop (append result (list (parse-pipe< s)))))
+              result))
+        ex)))
 
 (define (valid-func-sig? paren sig)
   (and (pair? sig)
