@@ -88,7 +88,10 @@ supertype(T::DataType) = (@_total_meta; begin
     ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
 end)
 supertype(T::UnionAll) = (@_total_meta; UnionAll(T.var, supertype(T.body)))
-
+supertype(T::DataType, i::Int) = (@_total_meta; begin
+    args = Any[T.supers, i]
+    ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
+end)
 ## generic comparison ##
 
 """

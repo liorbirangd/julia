@@ -2153,12 +2153,17 @@ static void jl_set_datatype_super(jl_datatype_t *tt, jl_svec_t *supers)
     const char *error = NULL;
     if (tt->supers != NULL&&jl_svec_len(tt->supers) >0)
         error = "type already has a supertype";
-    else if (jl_is_datatype(jl_svecref(supers, 0)) && tt->name == ((jl_datatype_t*)jl_svecref(supers, 0))->name)
-        error = "a type cannot subtype itself";
-    if (!error)
-        error = jl_check_valid_supertype(jl_svecref(supers, 0));
-    if (error)
-         jl_errorf("invalid subtyping in definition of %s: %s.", jl_symbol_name(tt->name->name), error);
+    for (size_t i = 0; i < n; i++) {
+        jl_value_t *s = jl_svecref(supers, i);
+        if (!jl_is_datatype(s))
+            error = "supertype is not a datatype";
+        else if (tt->name == ((jl_datatype_t*)s)->name)
+            error = "a type cannot subtype itself";
+        if (!error)
+            error = jl_check_valid_supertype(s);
+        if (error)
+            jl_errorf("invalid subtyping in definition of %s: %s.", jl_symbol_name(tt->name->name), error);
+    }
     tt->supers = supers;
     jl_gc_wb(tt, tt->supers);
 }
