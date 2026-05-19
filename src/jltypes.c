@@ -2423,23 +2423,23 @@ static jl_value_t *inst_datatype_inner(jl_datatype_t *dt, jl_svec_t *p, jl_value
         jl_compute_field_offsets(ndt);
 
     if (istuple || isnamedtuple) {
-        ndt->supers = jl_any_type;
+        ndt->supers = jl_svec1(jl_any_type);
     }
-    else if (dt->supers) {
-        jl_value_t *supers = inst_type_w_((jl_value_t*)dt->supers, env, stack, check, nothrow);
-        if (nothrow && supers == NULL) {
+    else if (dt->supers!=NULL && jl_svec_len(dt->supers) > 0) {
+        jl_value_t *super = inst_type_w_((jl_value_t*)jl_svecref(dt->supers, 0), env, stack, check, nothrow);
+        if (nothrow && super == NULL) {
             if (cacheable)
                 JL_UNLOCK(&typecache_lock);
             JL_GC_POP();
             return NULL;
         }
-        ndt->supers = (jl_datatype_t *)supers;
+        ndt->supers = jl_svec1((jl_value_t*)super);
         jl_gc_wb(ndt, ndt->supers);
     }
     jl_svec_t *ftypes = dt->types;
     if (ftypes == NULL)
         ftypes = primarydt->types;
-    if (ftypes == NULL || dt->supers == NULL) {
+    if (ftypes == NULL || dt->supers == NULL || jl_svec_len(dt->supers) == 0) {
         // in the process of creating this type definition:
         // need to instantiate the supers and types fields later
         if (tn->partial == NULL) {
@@ -2927,7 +2927,7 @@ void jl_reinstantiate_inner_types(jl_datatype_t *t) // can throw!
         for (i = 0; i < n; i++)
             env[i].val = jl_svecref(ndt->parameters, i);
 
-        ndt->supers = (jl_datatype_t*)inst_type_w_((jl_value_t*)t->supers, &env[n - 1], &top, 1, 0);
+        ndt->supers = jl_svec1((jl_value_t*)inst_type_w_((jl_value_t*)jl_svecref(t->supers, 0), &env[n - 1], &top, 1, 0));
         jl_gc_wb(ndt, ndt->supers);
     }
 
@@ -3019,7 +3019,7 @@ void jl_init_types(void) JL_GC_DISABLED
     jl_svec_set_len_unsafe(jl_emptysvec, 0);
 
     jl_any_type = (jl_datatype_t*)jl_new_abstracttype((jl_value_t*)jl_symbol("Any"), core, NULL, jl_emptysvec);
-    jl_any_type->supers = jl_any_type;
+    jl_any_type->supers = jl_svec1(jl_any_type);
 
     jl_datatype_t *type_type = jl_new_abstracttype((jl_value_t*)jl_symbol("Type"), core, jl_any_type, jl_emptysvec);
     jl_type_type = (jl_unionall_t*)type_type;
@@ -3029,7 +3029,7 @@ void jl_init_types(void) JL_GC_DISABLED
     // NOTE: types are not actually mutable, but we want to ensure they are heap-allocated with stable addresses
     jl_datatype_type->name = jl_new_typename_in(jl_symbol("DataType"), core, 0, 1);
     jl_datatype_type->name->wrapper = (jl_value_t*)jl_datatype_type;
-    jl_datatype_type->supers = type_type;
+    jl_datatype_type->supers = jl_svec1(type_type);
     jl_datatype_type->parameters = jl_emptysvec;
     jl_datatype_type->name->n_uninitialized = 8 - 3;
     jl_datatype_type->name->names = jl_perm_symsvec(8,
@@ -3043,7 +3043,7 @@ void jl_init_types(void) JL_GC_DISABLED
             "flags"); // "hasfreetypevars", "isconcretetype", "isdispatchtuple", "isbitstype", "zeroinit", "has_concrete_subtype", "maybe_subtype_of_cache"
     jl_datatype_type->types = jl_svec(8,
             jl_typename_type,
-            jl_datatype_type,
+            jl_simplevector_type,
             jl_simplevector_type,
             jl_simplevector_type,
             jl_any_type, // instance
@@ -3058,7 +3058,7 @@ void jl_init_types(void) JL_GC_DISABLED
 
     jl_typename_type->name = jl_new_typename_in(jl_symbol("TypeName"), core, 0, 1);
     jl_typename_type->name->wrapper = (jl_value_t*)jl_typename_type;
-    jl_typename_type->supers = jl_any_type;
+    jl_typename_type->supers = jl_svec1(jl_any_type);
     jl_typename_type->parameters = jl_emptysvec;
     jl_typename_type->name->n_uninitialized = 18 - 2;
     jl_typename_type->name->names = jl_perm_symsvec(18, "name", "module", "singletonname",
@@ -3087,7 +3087,7 @@ void jl_init_types(void) JL_GC_DISABLED
 
     jl_methcache_type->name = jl_new_typename_in(jl_symbol("MethodCache"), core, 0, 1);
     jl_methcache_type->name->wrapper = (jl_value_t*)jl_methcache_type;
-    jl_methcache_type->supers = jl_any_type;
+    jl_methcache_type->supers = jl_svec1(jl_any_type);
     jl_methcache_type->parameters = jl_emptysvec;
     jl_methcache_type->name->n_uninitialized = 4 - 2;
     jl_methcache_type->name->names = jl_perm_symsvec(4, "leafcache", "cache", "", "");
@@ -3098,7 +3098,7 @@ void jl_init_types(void) JL_GC_DISABLED
 
     jl_methtable_type->name = jl_new_typename_in(jl_symbol("MethodTable"), core, 0, 1);
     jl_methtable_type->name->wrapper = (jl_value_t*)jl_methtable_type;
-    jl_methtable_type->supers = jl_any_type;
+    jl_methtable_type->supers = jl_svec1(jl_any_type);
     jl_methtable_type->parameters = jl_emptysvec;
     jl_methtable_type->name->n_uninitialized = 0;
     jl_methtable_type->name->names = jl_perm_symsvec(5, "defs", "cache", "name", "module", "backedges");
@@ -3111,7 +3111,7 @@ void jl_init_types(void) JL_GC_DISABLED
 
     jl_symbol_type->name = jl_new_typename_in(jl_symbol("Symbol"), core, 0, 1);
     jl_symbol_type->name->wrapper = (jl_value_t*)jl_symbol_type;
-    jl_symbol_type->supers = jl_any_type;
+    jl_symbol_type->supers = jl_svec1(jl_any_type);
     jl_symbol_type->parameters = jl_emptysvec;
     jl_symbol_type->name->n_uninitialized = 0;
     jl_symbol_type->name->names = jl_emptysvec;
@@ -3120,7 +3120,7 @@ void jl_init_types(void) JL_GC_DISABLED
 
     jl_simplevector_type->name = jl_new_typename_in(jl_symbol("SimpleVector"), core, 0, 1);
     jl_simplevector_type->name->wrapper = (jl_value_t*)jl_simplevector_type;
-    jl_simplevector_type->supers = jl_any_type;
+    jl_simplevector_type->supers = jl_svec1(jl_any_type);
     jl_simplevector_type->parameters = jl_emptysvec;
     jl_simplevector_type->name->n_uninitialized = 0;
     jl_simplevector_type->name->names = jl_emptysvec;
@@ -3191,8 +3191,8 @@ void jl_init_types(void) JL_GC_DISABLED
     jl_anytuple_type->maybe_subtype_of_cache = 0;
     jl_anytuple_type->layout = NULL;
 
-    jl_typeofbottom_type->supers = jl_wrap_Type(jl_bottom_type);
-    jl_typeofbottom_type->supers->layout = jl_typeofbottom_type->layout; // the only abstract type with a layout
+    jl_typeofbottom_type->supers = jl_svec1(jl_wrap_Type(jl_bottom_type));
+    ((jl_datatype_t*)jl_svecref(jl_typeofbottom_type->supers, 0))->layout = jl_typeofbottom_type->layout; // the only abstract type with a layout
     jl_emptytuple_type = (jl_datatype_t*)jl_apply_tuple_type(jl_emptysvec, 0);
     jl_emptytuple = jl_gc_permobj(ct->ptls, 0, jl_emptytuple_type, 0);
     jl_emptytuple_type->instance = jl_emptytuple;
@@ -3976,13 +3976,13 @@ void post_boot_hooks(void)
     jl_datatype_t *jl_unsigned_type = (jl_datatype_t*)core("Unsigned");
     jl_datatype_t *jl_integer_type = (jl_datatype_t*)core("Integer");
 
-    jl_bool_type->supers = jl_integer_type;
-    jl_uint8_type->supers = jl_unsigned_type;
-    jl_uint16_type->supers = jl_unsigned_type;
-    jl_uint32_type->supers = jl_unsigned_type;
-    jl_uint64_type->supers = jl_unsigned_type;
-    jl_int32_type->supers = jl_signed_type;
-    jl_int64_type->supers = jl_signed_type;
+    jl_bool_type->supers = jl_svec1(jl_integer_type);
+    jl_uint8_type->supers = jl_svec1(jl_unsigned_type);
+    jl_uint16_type->supers = jl_svec1(jl_unsigned_type);
+    jl_uint32_type->supers = jl_svec1(jl_unsigned_type);
+    jl_uint64_type->supers = jl_svec1(jl_unsigned_type);
+    jl_int32_type->supers = jl_svec1(jl_signed_type);
+    jl_int64_type->supers = jl_svec1(jl_signed_type);
 
     jl_stackovf_exception       = jl_new_struct_uninit((jl_datatype_t*)core("StackOverflowError"));
     jl_diverror_exception       = jl_new_struct_uninit((jl_datatype_t*)core("DivideError"));

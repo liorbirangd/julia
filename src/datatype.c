@@ -98,9 +98,10 @@ JL_DLLEXPORT jl_typename_t *jl_new_typename_in(jl_sym_t *name, jl_module_t *modu
 
 // allocating DataTypes -----------------------------------------------------------
 
-jl_datatype_t *jl_new_abstracttype(jl_value_t *name, jl_module_t *module, jl_datatype_t *supers, jl_svec_t *parameters)
+jl_datatype_t *jl_new_abstracttype(jl_value_t *name, jl_module_t *module, jl_datatype_t *super, jl_svec_t *parameters)
 {
-    return jl_new_datatype((jl_sym_t*)name, module, supers, parameters, jl_emptysvec, jl_emptysvec, jl_emptysvec, 1, 0, 0);
+    //jl_svec_t *supers = super ? jl_svec1(super) : jl_emptysvec;
+    return jl_new_datatype((jl_sym_t*)name, module, super, parameters, jl_emptysvec, jl_emptysvec, jl_emptysvec, 1, 0, 0);
 }
 
 jl_datatype_t *jl_new_uninitialized_datatype(void)
@@ -376,7 +377,7 @@ int jl_struct_try_layout(jl_datatype_t *dt)
 
 int jl_datatype_isinlinealloc(jl_datatype_t *ty, int pointerfree)
 {
-    if (jl_typeofbottom_type && ty == jl_typeofbottom_type->supers)
+    if (jl_typeofbottom_type && ty == (jl_datatype_t *)jl_svecref(jl_typeofbottom_type->supers, 0))
         ty = jl_typeofbottom_type;
     if (ty->name->mayinlinealloc && jl_struct_try_layout(ty)) {
         if (ty->layout->npointers > 0) {
@@ -453,7 +454,7 @@ int jl_pointer_egal(jl_value_t *t)
         !jl_is_kind(t))
         return 1;
     if ((jl_is_datatype(t) && jl_is_datatype_singleton((jl_datatype_t*)t)) ||
-        t == (jl_value_t*)jl_typeofbottom_type->supers)
+        t == (jl_value_t*)jl_svecref(jl_typeofbottom_type->supers, 0))
         return 1;
     if (jl_is_type_type(t) && jl_is_datatype(jl_tparam0(t))) {
         // need to use typeseq for most types
@@ -940,7 +941,7 @@ static void jl_setup_type_wrapper(jl_typename_t *tn, jl_svec_t *parameters, jl_v
 JL_DLLEXPORT jl_datatype_t *jl_new_datatype(
         jl_sym_t *name,
         jl_module_t *module,
-        jl_datatype_t *supers,
+        jl_datatype_t *super,
         jl_svec_t *parameters,
         jl_svec_t *fnames,
         jl_svec_t *ftypes,
@@ -953,7 +954,7 @@ JL_DLLEXPORT jl_datatype_t *jl_new_datatype(
     JL_GC_PUSH2(&t, &tn);
 
     assert(parameters && fnames);
-
+    jl_svec_t *supers = super ? jl_svec1(super) : jl_emptysvec;
     // init enough before possibly calling jl_new_typename_in
     t = jl_new_uninitialized_datatype();
     t->supers = supers;
@@ -1001,10 +1002,11 @@ JL_DLLEXPORT jl_datatype_t *jl_new_datatype(
 }
 
 JL_DLLEXPORT jl_datatype_t *jl_new_primitivetype(jl_value_t *name, jl_module_t *module,
-                                                 jl_datatype_t *supers,
+                                                 jl_datatype_t *super,
                                                  jl_svec_t *parameters, size_t nbits)
 {
-    jl_datatype_t *bt = jl_new_datatype((jl_sym_t*)name, module, supers, parameters,
+    //jl_svec_t *supers = super ? jl_svec1(super) : jl_emptysvec;
+    jl_datatype_t *bt = jl_new_datatype((jl_sym_t*)name, module, super, parameters,
                                         jl_emptysvec, jl_emptysvec, jl_emptysvec, 0, 0, 0);
     uint32_t nbytes = (nbits + 7) / 8;
     uint32_t alignm = next_power_of_two(nbytes);
@@ -1036,13 +1038,14 @@ JL_DLLEXPORT jl_datatype_t *jl_new_primitivetype(jl_value_t *name, jl_module_t *
 
 JL_DLLEXPORT jl_datatype_t * jl_new_foreign_type(jl_sym_t *name,
                                                  jl_module_t *module,
-                                                 jl_datatype_t *supers,
+                                                 jl_datatype_t *super,
                                                  jl_markfunc_t markfunc,
                                                  jl_sweepfunc_t sweepfunc,
                                                  int haspointers,
                                                  int large)
 {
-    jl_datatype_t *bt = jl_new_datatype(name, module, supers,
+    //jl_svec_t *supers = super ? jl_svec1(super) : jl_emptysvec;
+    jl_datatype_t *bt = jl_new_datatype(name, module, super,
       jl_emptysvec, jl_emptysvec, jl_emptysvec, jl_emptysvec, 0, 1, 0);
     jl_datatype_layout_t *layout = (jl_datatype_layout_t *)
       jl_gc_perm_alloc(sizeof(jl_datatype_layout_t) + sizeof(jl_fielddescdyn_t),
@@ -1760,7 +1763,7 @@ JL_DLLEXPORT jl_value_t *jl_new_struct_uninit(jl_datatype_t *type)
 {
     jl_task_t *ct = jl_current_task;
     if (!jl_is_datatype(type) || !type->isconcretetype || type->layout == NULL || jl_is_layout_opaque(type->layout)) {
-        if (type == jl_typeofbottom_type->supers)
+        if (type == (jl_datatype_t *)jl_svecref(jl_typeofbottom_type->supers, 0))
             return jl_bottom_type; // ::Type{Union{}} is an abstract type, but is also a singleton when used as a field type
         jl_type_error("new", (jl_value_t*)jl_datatype_type, (jl_value_t*)type);
     }
@@ -2594,19 +2597,20 @@ static jl_datatype_t *unwrap_to_datatype(jl_value_t *v) JL_NOTSAFEPOINT
 
 // Check if `supers` is a valid supertype for subtyping.
 // Returns an error message string, or NULL if valid.
-const char *jl_check_valid_supertype(jl_value_t *supers)
+const char *jl_check_valid_supertype(jl_value_t *super)
 {
-    if (!jl_is_datatype(supers))
+    //jl_datatype_t *super = (jl_datatype_t*)jl_svecref(supers, 0);
+    if (!jl_is_datatype(super))
         return "can only subtype data types";
-    if (jl_is_tuple_type(supers))
+    if (jl_is_tuple_type(super))
         return "cannot subtype a tuple type";
-    if (jl_is_namedtuple_type(supers))
+    if (jl_is_namedtuple_type(super))
         return "cannot subtype a named tuple type";
-    if (jl_subtype(supers, (jl_value_t*)jl_type_type))
+    if (jl_subtype(super, (jl_value_t*)jl_type_type))
         return "cannot add subtypes to Type";
-    if (jl_subtype(supers, (jl_value_t*)jl_builtin_type))
+    if (jl_subtype(super, (jl_value_t*)jl_builtin_type))
         return "cannot add subtypes to Core.Builtin";
-    if (!jl_is_abstracttype(supers))
+    if (!jl_is_abstracttype(super))
         return "can only subtype abstract types";
     return NULL;
 }
@@ -2679,7 +2683,7 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
             tn->n_uninitialized = (int32_t)(jl_svec_len(fieldnames) - min_initialized);
 
             // Set up initial values
-            datatypes[i]->supers = jl_any_type;
+            datatypes[i]->supers = jl_svec1(jl_any_type);  // will be resolved later
             datatypes[i]->parameters = jl_emptysvec;
             datatypes[i]->types = NULL;
 
@@ -2718,12 +2722,12 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
         for (size_t i = 0; i < n; i++) {
             jl_tvar_t *tv = (jl_tvar_t*)jl_svecref(typevars, i);
             jl_svec_t *info = (jl_svec_t*)jl_svecref(struct_infos, i);
-            jl_value_t *supers = jl_svecref(info, 5);
-            if (supers != jl_nothing && supers != NULL) {
+            jl_svec_t *supers = (jl_svec_t*)jl_svecref(info, 5);
+            if ( supers != NULL&& jl_svec_len(supers) > 0 &&  jl_svecref(supers, 0) != jl_nothing) {
                 const char *type_name = jl_symbol_name(tv->name);
                 jl_value_t *resolved_super = NULL;
                 JL_GC_PUSH3(&tv, &supers, &resolved_super);
-                resolved_super = resolve_type_refs(supers, &subst_map);
+                resolved_super = resolve_type_refs(jl_svecref(supers, 0), &subst_map);
                 // Check self-subtyping before jl_check_valid_supertype, which
                 // calls jl_subtype and would crash on types with super == NULL.
                 if (jl_is_datatype(resolved_super) &&
@@ -2732,7 +2736,7 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
                 const char *error = jl_check_valid_supertype(resolved_super);
                 if (error)
                     jl_errorf("invalid subtyping in definition of %s: %s.", type_name, error);
-                datatypes[i]->supers = (jl_datatype_t*)resolved_super;
+                datatypes[i]->supers = jl_svec1((jl_value_t*)resolved_super);
                 jl_gc_wb(datatypes[i], datatypes[i]->supers);
                 JL_GC_POP();
             }
@@ -2797,7 +2801,7 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
                 // we can't inline-allocate (the layout may not be known yet).
                 htable_t visited;
                 htable_new(&visited, 8);
-                int super_refs = is_typename_reachable((jl_value_t*)dt->supers, dt->name, &visited);
+                int super_refs = is_typename_reachable((jl_value_t*)jl_svecref(dt->supers, 0), dt->name, &visited);
                 htable_free(&visited);
                 if (nf == 0 || !super_refs) {
                     htable_new(&visited, 8);

@@ -630,7 +630,7 @@ typedef struct {
 typedef struct _jl_datatype_t {
     JL_DATA_TYPE
     jl_typename_t *name;
-    struct _jl_datatype_t *supers;
+    jl_svec_t *supers;
     jl_svec_t *parameters;
     jl_svec_t *types;
     jl_value_t *instance;  // for singletons
@@ -1881,7 +1881,7 @@ JL_DLLEXPORT jl_value_t *jl_apply_tuple_type(jl_svec_t *params, int check); // i
 JL_DLLEXPORT jl_value_t *jl_apply_tuple_type_v(jl_value_t **p, size_t np);
 JL_DLLEXPORT jl_datatype_t *jl_new_datatype(jl_sym_t *name,
                                             jl_module_t *module,
-                                            jl_datatype_t *supers,
+                                            jl_datatype_t *super,
                                             jl_svec_t *parameters,
                                             jl_svec_t *fnames,
                                             jl_svec_t *ftypes,
@@ -1890,7 +1890,7 @@ JL_DLLEXPORT jl_datatype_t *jl_new_datatype(jl_sym_t *name,
                                             int ninitialized);
 JL_DLLEXPORT jl_datatype_t *jl_new_primitivetype(jl_value_t *name,
                                                  jl_module_t *module,
-                                                 jl_datatype_t *supers,
+                                                 jl_datatype_t *super,
                                                  jl_svec_t *parameters, size_t nbits);
 
 // constructors

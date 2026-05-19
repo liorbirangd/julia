@@ -890,14 +890,14 @@ static void foreach_top_nth_typename(void (*f)(jl_typename_t*, int, void*), jl_v
                 }
                 else {
                     while (1) {
-                        jl_datatype_t *supers = dt->supers;
-                        if (supers == jl_function_type) {
+                        jl_datatype_t *super = (jl_datatype_t*)jl_svecref(dt->supers, 0);
+                        if (super == jl_function_type) {
                             *facts |= HAVE_FUNCTION;
                             break;
                         }
-                        if (supers == jl_any_type || supers->supers == dt)
+                        if (super == jl_any_type || (jl_datatype_t*)jl_svecref(super->supers, 0) == dt)
                             break;
-                        dt = supers;
+                        dt = super;
                     }
                     f(dt->name, 1, env);
                 }

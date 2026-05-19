@@ -856,20 +856,20 @@ done_fields: ;
     // (notably super) must not be (even if `jl_queue_for_serialization_` would otherwise
     // try to promote itself to be immediate)
     if (s->incremental && jl_is_datatype(v) && immediate && recursive) {
-        jl_datatype_t *dt = (jl_datatype_t*)v;
-        void *bp = ptrhash_get(&serialization_order, (void*)dt->supers);
-        if (bp != (void*)-2) {
-            // if supers is already on the stack of things to handle when this returns, do
-            // not try to handle it now
-            jl_queue_for_serialization_(s, (jl_value_t*)dt->supers, 1, immediate);
-        }
+        // jl_datatype_t *dt = (jl_datatype_t*)v;
+        // void *bp = ptrhash_get(&serialization_order, (void*) jl_svecref(dt->supers, 0));
+        // if (bp != (void*)-2) {
+        //     // if supers is already on the stack of things to handle when this returns, do
+        //     // not try to handle it now
+        //     jl_queue_for_serialization_(s, (jl_value_t*)jl_svecref(dt->supers, 0), 1, immediate);
+        // }
         immediate = 0;
         char *data = (char*)jl_data_ptr(v);
         size_t i, np = layout->npointers;
         for (i = 0; i < np; i++) {
             uint32_t ptr = jl_ptr_offset(t, i);
-            if (ptr * sizeof(jl_value_t*) == offsetof(jl_datatype_t, supers))
-                continue; // skip the supers field, since it might not be quite validly ordered
+            // if (ptr * sizeof(jl_value_t*) == offsetof(jl_datatype_t, supers))
+            //     continue; // skip the supers field, since it might not be quite validly ordered
             int mutabl = 1;
             jl_value_t *fld = get_replaceable_field(&((jl_value_t**)data)[ptr], mutabl);
             jl_queue_for_serialization_(s, fld, 1, immediate);
@@ -1746,9 +1746,11 @@ static void jl_write_values(jl_serializer_state *s) JL_GC_DISABLED
                         ios_write(s->const_data, (char*)&dyn, sizeof(jl_fielddescdyn_t));
                     }
                 }
-                void *superidx = ptrhash_get(&serialization_order, dt->supers);
-                if (s->incremental && superidx != HT_NOTFOUND && from_seroder_entry(superidx) > item && needs_uniquing((jl_value_t*)dt->supers, s->query_cache))
-                    arraylist_push(&s->uniquing_super, dt->supers);
+                // void *superidx = ptrhash_get(&serialization_order, jl_svecref(dt->supers, 0));
+                // if (s->incremental && superidx != HT_NOTFOUND && from_seroder_entry(superidx) > item && needs_uniquing((jl_value_t*) jl_svecref(dt->supers, 0), s->query_cache)) {
+                //     arraylist_push(&s->uniquing_super, jl_svecref(dt->supers, 0));
+                //     arraylist_push(&s->uniquing_types, (void*)(uintptr_t)(reloc_offset + offsetof(jl_datatype_t, supers)));
+                // }
             }
             else if (jl_is_typename(v)) {
                 assert(f == s->s);
@@ -3882,6 +3884,13 @@ static void jl_restore_system_image_from_stream_(ios_t *f, jl_image_t *image,
     arraylist_t delay_list;
     arraylist_new(&delay_list, 0);
     JL_LOCK(&typecache_lock); // Might GC--prevent other threads from changing any type caches while we inspect them all
+    // DBG[supers-assumption]: under the assumption that `supers` (svec) does not need
+    // the old super-field special ordering, none of tag==3, svec-targeted relocs,
+    // or forward refs (obj > pfld) should appear. Count them; non-zero means the
+    // assumption is wrong.
+    // size_t dbg_tag3 = 0, dbg_svec = 0, dbg_fwdref = 0, dbg_outofimg = 0;
+    // fprintf(stderr, "DBG[supers] enter: uniquing_types.len=%zu image=[%p..+%zu]\n",
+    //         s.uniquing_types.len, (void*)image_base, sizeof_sysimg);
     for (size_t i = 0; i < s.uniquing_types.len; i++) {
         uintptr_t item = (uintptr_t)s.uniquing_types.items[i];
         // check whether we are operating on the typetag
@@ -3892,6 +3901,9 @@ static void jl_restore_system_image_from_stream_(ios_t *f, jl_image_t *image,
         uintptr_t *pfld;
         jl_value_t **obj, *newobj;
         if (tag == 3) {
+            // dbg_tag3++;
+            // fprintf(stderr, "DBG[supers] UNEXPECTED tag==3 at i=%zu item=0x%lx\n",
+            //         i, (unsigned long)item);
             obj = (jl_value_t**)(image_base + item);
             pfld = NULL;
             for (size_t i = 0; i < delay_list.len; i += 2) {
@@ -3918,15 +3930,33 @@ static void jl_restore_system_image_from_stream_(ios_t *f, jl_image_t *image,
                 obj = (jl_value_t**)jl_typeof(jl_valueof(pfld));
             else
                 obj = *(jl_value_t***)pfld;
-            if ((char*)obj > (char*)pfld) {
-                // this must be the super field
-                assert(tag == 0);
-                arraylist_push(&delay_list, obj);
-                arraylist_push(&delay_list, pfld);
-                ptrhash_put(&new_dt_objs, (void*)obj, obj); // mark obj as invalid
-                *pfld = (uintptr_t)NULL;
-                continue;
-            }
+            // if ((char*)obj > (char*)pfld) {
+            //     // this must be the super field
+            //     assert(tag == 0);
+            //     arraylist_push(&delay_list, obj);
+            //     arraylist_push(&delay_list, pfld);
+            //     ptrhash_put(&new_dt_objs, (void*)obj, obj); // mark obj as invalid
+            //     *pfld = (uintptr_t)NULL;
+            //     continue;
+            // }
+            // DBG[supers-assumption]: detect the conditions whose handling was removed.
+            // if (tag == 0) {
+            //     if (!(image_base < (char*)obj && (char*)obj <= image_base + sizeof_sysimg)) {
+            //         dbg_outofimg++;
+            //         fprintf(stderr, "DBG[supers] UNEXPECTED out-of-image at i=%zu pfld=%p obj=%p\n",
+            //                 i, (void*)pfld, (void*)obj);
+            //     }
+            //     else if (jl_typetagof(obj) == (uintptr_t)jl_simplevector_tag << 4) {
+            //         dbg_svec++;
+            //         fprintf(stderr, "DBG[supers] UNEXPECTED svec-target at i=%zu pfld=%p obj=%p\n",
+            //                 i, (void*)pfld, (void*)obj);
+            //     }
+            //     else if ((char*)obj > (char*)pfld) {
+            //         dbg_fwdref++;
+            //         fprintf(stderr, "DBG[supers] UNEXPECTED fwdref at i=%zu pfld=%p obj=%p\n",
+            //                 i, (void*)pfld, (void*)obj);
+            //     }
+            // }
         }
         uintptr_t otyp = jl_typetagof(obj);   // the original type of the object that was written here
         assert(image_base < (char*)obj && (char*)obj <= image_base + sizeof_sysimg);
@@ -3979,6 +4009,8 @@ static void jl_restore_system_image_from_stream_(ios_t *f, jl_image_t *image,
         assert(!(image_base < (char*)newobj && (char*)newobj <= image_base + sizeof_sysimg));
         assert(jl_typetagis(obj, otyp));
     }
+    // fprintf(stderr, "DBG[supers] exit: tag3=%zu svec=%zu fwdref=%zu outofimg=%zu delay_list.len=%zu\n",
+    //         dbg_tag3, dbg_svec, dbg_fwdref, dbg_outofimg, delay_list.len);
     assert(delay_list.len == 0);
     arraylist_free(&delay_list);
     // now that all the fields of dt are assigned and unique, copy them into

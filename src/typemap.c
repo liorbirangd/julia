@@ -33,7 +33,7 @@ static jl_value_t *jl_type_extract_name(jl_value_t *t1 JL_PROPAGATES_ROOT, int i
     else if (jl_is_typevar(t1)) {
         return jl_type_extract_name(((jl_tvar_t*)t1)->ub, 0);
     }
-    else if (t1 == jl_bottom_type || t1 == (jl_value_t*)jl_typeofbottom_type || t1 == (jl_value_t*)jl_typeofbottom_type->supers) {
+    else if (t1 == jl_bottom_type || t1 == (jl_value_t*)jl_typeofbottom_type || t1 == (jl_value_t*)jl_svecref(jl_typeofbottom_type->supers, 0)) {
         return (jl_value_t*)jl_typeofbottom_type->name; // put Union{} and typeof(Union{}) and Type{Union{}} together for convenience
     }
     else if (jl_is_datatype(t1)) {
@@ -66,7 +66,7 @@ static int jl_type_extract_name_precise(jl_value_t *t1, int invariant)
     else if (jl_is_typevar(t1)) {
         return jl_type_extract_name_precise(((jl_tvar_t*)t1)->ub, 0);
     }
-    else if (t1 == jl_bottom_type || t1 == (jl_value_t*)jl_typeofbottom_type || t1 == (jl_value_t*)jl_typeofbottom_type->supers) {
+    else if (t1 == jl_bottom_type || t1 == (jl_value_t*)jl_typeofbottom_type || t1 == (jl_value_t*)jl_svecref(jl_typeofbottom_type->supers, 0)) {
         return 1;
     }
     else if (jl_is_datatype(t1)) {
@@ -390,7 +390,7 @@ static unsigned jl_supertype_height(jl_datatype_t *dt) JL_NOTSAFEPOINT
     unsigned height = 1;
     while (dt != jl_any_type) {
         height++;
-        dt = dt->supers;
+        dt = (jl_datatype_t*)jl_svecref(dt->supers, 0);
     }
     return height;
 }
@@ -406,10 +406,10 @@ static int tname_intersection_dt(jl_datatype_t *a, jl_typename_t *bname, unsigne
         if (a->name == b->name)
             return 1;
         hb++;
-        b = b->supers;
+        b = (jl_datatype_t*)jl_svecref(b->supers, 0);
     }
     while (ha > hb) {
-        a = a->supers;
+        a = (jl_datatype_t*)jl_svecref(a->supers, 0);
         ha--;
     }
     return a->name == bname;
@@ -617,7 +617,7 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
             ty = NULL;
         }
         if (ty == (jl_value_t*)jl_typeofbottom_type)
-            ty = (jl_value_t*)jl_assume(jl_typeofbottom_type)->supers;
+            ty = (jl_value_t*)jl_svecref(jl_assume(jl_typeofbottom_type)->supers, 0);
         if (ty) {
             while (jl_is_typevar(ty))
                 ty = ((jl_tvar_t*)ty)->ub;
@@ -760,7 +760,7 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
                     // just consider the type and its direct super types
                     jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
                     if (super->name == jl_typeofbottom_type->name)
-                        super = super->supers; // this was handled above
+                        super = (jl_datatype_t*)jl_svecref(super->supers, 0); // this was handled above
                     while (1) {
                         tname = jl_atomic_load_relaxed(&cache->tname); // reload after callback
                         jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)super->name);
@@ -769,7 +769,7 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
                         }
                         if (super == jl_any_type)
                             break;
-                        super = super->supers;
+                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
                 }
                 else {
@@ -782,17 +782,17 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
             if (name1 != (jl_genericmemory_t*)jl_an_empty_memory_any) {
                 jl_value_t *name = jl_type_extract_name(ty, 0);
                 if (name && jl_type_extract_name_precise(ty, 0)) {
-                    jl_datatype_t *supers = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
+                    jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
                     // direct lookup of concrete types
                     while (1) {
                         name1 = jl_atomic_load_relaxed(&cache->name1); // reload after callback
-                        jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)supers->name);
+                        jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)super->name);
                         if (ml != jl_nothing) {
                             if (!jl_typemap_intersection_visitor(ml, offs+1, closure)) { JL_GC_POP(); return 0; }
                         }
-                        if (supers == jl_any_type)
+                        if (super == jl_any_type)
                             break;
-                        supers = supers->supers;
+                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
                 }
                 else {
@@ -955,7 +955,7 @@ jl_typemap_entry_t *jl_typemap_assoc_by_type(
             ty = NULL;
         }
         if (ty == (jl_value_t*)jl_typeofbottom_type)
-            ty = (jl_value_t*)jl_assume(jl_typeofbottom_type)->supers;
+            ty = (jl_value_t*)jl_svecref(jl_assume(jl_typeofbottom_type)->supers, 0);
         // If there is a type at offs, look in the optimized leaf type caches
         if (ty && !subtype) {
             if (jl_is_any(ty))
@@ -1003,17 +1003,17 @@ jl_typemap_entry_t *jl_typemap_assoc_by_type(
             if (tname != (jl_genericmemory_t*)jl_an_empty_memory_any) {
                 jl_value_t *a0 = ty && jl_is_type_type(ty) ? jl_type_extract_name(jl_tparam0(ty), 1) : NULL;
                 if (a0) { // TODO: if we start analyzing Union types in jl_type_extract_name, then a0 might be over-approximated here, leading us to miss possible subtypes
-                    jl_datatype_t *supers = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
+                    jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
                     while (1) {
                         tname = jl_atomic_load_relaxed(&cache->tname); // reload after tree descent (which may hit safepoints)
-                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)supers->name);
+                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)super->name);
                         if (ml != (void*)jl_nothing) {
                             jl_typemap_entry_t *li = jl_typemap_assoc_by_type(ml, search, offs + 1, subtype);
                             if (li) return li;
                         }
-                        if (supers == jl_any_type || !subtype)
+                        if (super == jl_any_type || !subtype)
                             break;
-                        supers = supers->supers;
+                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
                 }
                 else {
@@ -1042,18 +1042,18 @@ jl_typemap_entry_t *jl_typemap_assoc_by_type(
                 if (ty) {
                     jl_value_t *a0 = jl_type_extract_name(ty, 0);
                     if (a0) { // TODO: if we start analyzing Union types in jl_type_extract_name, then a0 might be over-approximated here, leading us to miss possible subtypes
-                        jl_datatype_t *supers = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
+                        jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
                         while (1) {
                             name1 = jl_atomic_load_relaxed(&cache->name1); // reload after tree descent (which may hit safepoints)
-                            jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)supers->name);
+                            jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)super->name);
                             if (ml != (void*)jl_nothing) {
                                 jl_typemap_entry_t *li =
                                     jl_typemap_assoc_by_type(ml, search, offs + 1, subtype);
                                 if (li) return li;
                             }
-                            if (supers == jl_any_type || !subtype)
+                            if (super == jl_any_type || !subtype)
                                 break;
-                            supers = supers->supers;
+                            super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                         }
                     }
                 }
@@ -1210,7 +1210,7 @@ jl_typemap_entry_t *jl_typemap_level_assoc_exact(jl_typemap_level_t *cache, jl_v
                     if (ml) return ml;
                     if (a1 == (jl_value_t*)jl_any_type)
                         break;
-                    a1 = (jl_value_t*)((jl_datatype_t*)a1)->supers;
+                    a1 = (jl_value_t*)jl_svecref(((jl_datatype_t*)a1)->supers, 0);
                 }
             }
             else {
@@ -1241,7 +1241,7 @@ jl_typemap_entry_t *jl_typemap_level_assoc_exact(jl_typemap_level_t *cache, jl_v
                 if (ml) return ml;
                 if (ty == (jl_value_t*)jl_any_type)
                     break;
-                ty = (jl_value_t*)((jl_datatype_t*)ty)->supers;
+                ty = (jl_value_t*)jl_svecref(((jl_datatype_t*)ty)->supers, 0);
             }
         }
     }
@@ -1312,7 +1312,7 @@ static jl_value_t *jl_method_convert_list_to_cache(
             if (jl_is_vararg(key))
                 key = jl_unwrap_vararg(key);
             if (key == (jl_value_t*)jl_typeofbottom_type)
-                key = (jl_value_t*)jl_assume(jl_typeofbottom_type)->supers;
+                key = (jl_value_t*)jl_svecref(jl_assume(jl_typeofbottom_type)->supers, 0);
             if (tparam) {
                 assert(jl_is_type_type(key));
                 key = jl_tparam0(key);
@@ -1422,7 +1422,7 @@ static void jl_typemap_level_insert_(
         t1 = NULL;
     }
     if (t1 == (jl_value_t*)jl_typeofbottom_type)
-        t1 = (jl_value_t*)jl_assume(jl_typeofbottom_type)->supers;
+        t1 = (jl_value_t*)jl_svecref(jl_assume(jl_typeofbottom_type)->supers, 0);
     // If the type at `offs` is Any, put it in the Any list
     if (t1 && jl_is_any(t1)) {
         jl_typemap_insert_generic(map, &cache->any, (jl_value_t*)cache, newrec, 0, offs+1, NULL);
@@ -1452,8 +1452,8 @@ static void jl_typemap_level_insert_(
         t1 = jl_unwrap_unionall(t1);
         if (jl_is_type_type(t1)) {
             a0 = jl_type_extract_name(jl_tparam0(t1), 1);
-            jl_datatype_t *supers = a0 ? (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper) : jl_any_type;
-            jl_typemap_memory_insert_(map, &cache->tname, (jl_value_t*)supers->name, newrec, (jl_value_t*)cache, 1, offs, NULL);
+            jl_datatype_t *super = a0 ? (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper) : jl_any_type;
+            jl_typemap_memory_insert_(map, &cache->tname, (jl_value_t*)super->name, newrec, (jl_value_t*)cache, 1, offs, NULL);
             return;
         }
         a0 = jl_type_extract_name(t1, 0);

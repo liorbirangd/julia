@@ -129,7 +129,7 @@ static value_t fl_module_unique_name(fl_context_t *fl_ctx, value_t *args, uint32
 static int jl_is_number(jl_value_t *v)
 {
     jl_datatype_t *t = (jl_datatype_t*)jl_typeof(v);
-    for (; t->supers != t; t = t->supers)
+    for (; (jl_datatype_t*)jl_svecref(t->supers, 0) != t; t = (jl_datatype_t*)jl_svecref(t->supers, 0))
         if (t == jl_number_type)
             return 1;
     return 0;

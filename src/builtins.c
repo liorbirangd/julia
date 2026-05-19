@@ -2138,21 +2138,22 @@ JL_CALLABLE(jl_f__primitivetype)
     return dt->name->wrapper;
 }
 
-static void jl_set_datatype_super(jl_datatype_t *tt, jl_value_t *supers)
+static void jl_set_datatype_super(jl_datatype_t *tt, jl_value_t *super)
 {
     // Check context-specific conditions first, before jl_check_valid_supertype
     // which calls jl_subtype and would crash walking the supertype chain of a
     // type with supers == NULL.
+    jl_svec_t *supers = jl_svec1(super);
     const char *error = NULL;
-    if (tt->supers != NULL)
+    if (tt->supers != NULL&&jl_svec_len(tt->supers) >0)
         error = "type already has a supertype";
-    else if (jl_is_datatype(supers) && tt->name == ((jl_datatype_t*)supers)->name)
+    else if (jl_is_datatype(jl_svecref(supers, 0)) && tt->name == ((jl_datatype_t*)jl_svecref(supers, 0))->name)
         error = "a type cannot subtype itself";
     if (!error)
-        error = jl_check_valid_supertype(supers);
+        error = jl_check_valid_supertype(jl_svecref(supers, 0));
     if (error)
          jl_errorf("invalid subtyping in definition of %s: %s.", jl_symbol_name(tt->name->name), error);
-    tt->supers = (jl_datatype_t*)supers;
+    tt->supers = supers;
     jl_gc_wb(tt, tt->supers);
 }
 
@@ -2357,7 +2358,7 @@ JL_CALLABLE(jl_f__typebody)
         // able to compute the layout of the object before needing to
         // publish it, so we must assume it cannot be inlined, if that
         // check passes, then we also still need to check the fields too.
-        if (!dt->name->mutabl && (nf == 0 || !references_name((jl_value_t*)dt->supers, dt->name, 0, 1))) {
+        if (!dt->name->mutabl && (nf == 0 || !references_name((jl_value_t*)jl_svecref(dt->supers, 0), dt->name, 0, 1))) {
             int mayinlinealloc = 1;
             size_t i;
             for (i = 0; i < nf; i++) {
@@ -2413,8 +2414,8 @@ static int equiv_type(jl_value_t *ta, jl_value_t *tb)
     jl_value_t *a=NULL, *b=NULL;
     int ok = 1;
     JL_GC_PUSH2(&a, &b);
-    a = jl_rewrap_unionall((jl_value_t*)dta->supers, dta->name->wrapper);
-    b = jl_rewrap_unionall((jl_value_t*)dtb->supers, dtb->name->wrapper);
+    a = jl_rewrap_unionall((jl_value_t*)jl_svecref(dta->supers, 0), dta->name->wrapper);
+    b = jl_rewrap_unionall((jl_value_t*)jl_svecref(dtb->supers, 0), dtb->name->wrapper);
     // if tb recursively refers to itself in its supertype, assume that it refers to ta
     // before checking whether the supertypes are equal
     b = jl_substitute_datatype(b, dtb, dta);

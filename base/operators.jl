@@ -83,7 +83,10 @@ julia> supertype(Vector)
 DenseVector (alias for DenseArray{T, 1} where T)
 ```
 """
-supertype(T::DataType) = (@_total_meta; T.supers)
+supertype(T::DataType) = (@_total_meta; begin
+    args = Any[T.supers, 1]
+    ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
+end)
 supertype(T::UnionAll) = (@_total_meta; UnionAll(T.var, supertype(T.body)))
 
 ## generic comparison ##
