@@ -828,6 +828,7 @@ export
     promote_rule,
     promote_type,
     instances,
+    mro,
     supertype,
     typeintersect,
     typejoin,

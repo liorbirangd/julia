@@ -92,6 +92,26 @@ supertype(T::DataType, i::Int) = (@_total_meta; begin
     args = Any[T.supers, i]
     ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
 end)
+
+"""
+    mro(T::DataType)
+
+Return the method resolution order (C3 linearization) of `T` as a
+[`Core.SimpleVector`](@ref) starting with `T` and ending at `Any`.
+"""
+mro(T::DataType) = (@_total_meta;
+    ccall(:jl_get_datatype_mro, Any, (Any,), T)::Core.SimpleVector)
+
+"""
+    mro(T::DataType, i::Int)
+
+Return the `i`-th entry of the MRO of `T` (1 is `T` itself).
+"""
+mro(T::DataType, i::Int) = (@_total_meta; begin
+    args = Any[mro(T), i]
+    ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
+end)
+
 ## generic comparison ##
 
 """

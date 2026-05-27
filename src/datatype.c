@@ -1096,6 +1096,93 @@ JL_DLLEXPORT int jl_is_foreign_type(jl_datatype_t *dt)
     return jl_is_datatype(dt) && dt->layout && dt->layout->flags.fielddesc_type == JL_FIELDDESC_FOREIGN;
 }
 
+// MRO (C3 linearization) -----------------------------------------------------
+
+// C3 linearization of `dt` over `dt->supers`. Returns a fresh svec
+// [dt, ancestors...] each time (no caching). Errors on inconsistent hierarchy.
+JL_DLLEXPORT jl_svec_t *jl_get_datatype_mro(jl_datatype_t *dt)
+{
+    jl_svec_t *supers = dt->supers;
+    size_t n = (supers == NULL) ? 0 : jl_svec_len(supers);
+    if (n == 0)
+        return jl_svec1(dt);
+    // Any is its own super; terminate recursion when every super is dt itself.
+    int all_self = 1;
+    for (size_t i = 0; i < n; i++) {
+        if ((jl_datatype_t*)jl_svecref(supers, i) != dt) { all_self = 0; break; }
+    }
+    if (all_self)
+        return jl_svec1(dt);
+
+    jl_value_t **mros;
+    JL_GC_PUSHARGS(mros, n + 1);
+    size_t upper = 1 + n;
+    for (size_t i = 0; i < n; i++) {
+        jl_datatype_t *p = (jl_datatype_t*)jl_svecref(supers, i);
+        mros[i] = (jl_value_t*)jl_get_datatype_mro(p);
+        upper += jl_svec_len((jl_svec_t*)mros[i]);
+    }
+
+    size_t total = n + 1;
+    size_t *cursor = (size_t*)alloca(total * sizeof(size_t));
+    memset(cursor, 0, total * sizeof(size_t));
+    jl_datatype_t **out = (jl_datatype_t**)alloca(upper * sizeof(jl_datatype_t*));
+    size_t outlen = 0;
+    out[outlen++] = dt;
+
+    while (1) {
+        int all_done = 1;
+        for (size_t i = 0; i < total; i++) {
+            size_t len = (i < n) ? jl_svec_len((jl_svec_t*)mros[i]) : n;
+            if (cursor[i] < len) { all_done = 0; break; }
+        }
+        if (all_done) break;
+
+        jl_datatype_t *picked = NULL;
+        for (size_t i = 0; i < total; i++) {
+            size_t len = (i < n) ? jl_svec_len((jl_svec_t*)mros[i]) : n;
+            if (cursor[i] >= len) continue;
+            jl_datatype_t *cand = (i < n)
+                ? (jl_datatype_t*)jl_svecref((jl_svec_t*)mros[i], cursor[i])
+                : (jl_datatype_t*)jl_svecref(supers, cursor[i]);
+            int in_tail = 0;
+            for (size_t j = 0; j < total && !in_tail; j++) {
+                if (j == i) continue;
+                size_t jlen = (j < n) ? jl_svec_len((jl_svec_t*)mros[j]) : n;
+                for (size_t k = cursor[j] + 1; k < jlen; k++) {
+                    jl_value_t *e = (j < n)
+                        ? jl_svecref((jl_svec_t*)mros[j], k)
+                        : jl_svecref(supers, k);
+                    if ((jl_datatype_t*)e == cand) { in_tail = 1; break; }
+                }
+            }
+            if (!in_tail) { picked = cand; break; }
+        }
+        if (picked == NULL) {
+            JL_GC_POP();
+            jl_errorf("inconsistent supertype hierarchy: cannot linearize MRO for %s",
+                      jl_symbol_name(dt->name->name));
+        }
+
+        for (size_t i = 0; i < total; i++) {
+            size_t len = (i < n) ? jl_svec_len((jl_svec_t*)mros[i]) : n;
+            if (cursor[i] >= len) continue;
+            jl_datatype_t *head = (i < n)
+                ? (jl_datatype_t*)jl_svecref((jl_svec_t*)mros[i], cursor[i])
+                : (jl_datatype_t*)jl_svecref(supers, cursor[i]);
+            if (head == picked) cursor[i]++;
+        }
+        out[outlen++] = picked;
+    }
+
+    jl_svec_t *result = jl_alloc_svec(outlen);
+    mros[n] = (jl_value_t*)result;
+    for (size_t i = 0; i < outlen; i++)
+        jl_svecset(result, i, (jl_value_t*)out[i]);
+    JL_GC_POP();
+    return result;
+}
+
 // bits constructors ----------------------------------------------------------
 
 #if MAX_ATOMIC_SIZE > MAX_POINTERATOMIC_SIZE
