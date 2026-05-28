@@ -958,6 +958,7 @@ jl_datatype_t *jl_new_abstracttype(jl_value_t *name, jl_module_t *module,
                                    jl_datatype_t *super, jl_svec_t *parameters);
 jl_datatype_t *jl_new_uninitialized_datatype(void);
 JL_DLLEXPORT jl_svec_t *jl_get_datatype_mro(jl_datatype_t *dt);
+JL_DLLEXPORT jl_datatype_t *jl_find_ancestor(jl_datatype_t *dt, jl_datatype_t *query);
 void jl_precompute_memoized_dt(jl_datatype_t *dt, int cacheable);
 JL_DLLEXPORT jl_datatype_t *jl_wrap_Type(jl_value_t *t);  // x -> Type{x}
 jl_vararg_t *jl_wrap_vararg(jl_value_t *t, jl_value_t *n, int check, int nothrow);

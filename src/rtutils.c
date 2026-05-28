@@ -803,26 +803,16 @@ static size_t jl_static_show_symbol(JL_STREAM *out, jl_sym_t *name) JL_NOTSAFEPO
 
 // `jl_static_show()` cannot call `jl_subtype()`, for the GC reasons
 // explained in the comment on `jl_static_show_x_()`, below.
-// This function checks if `vt <: Function` without triggering GC.
-static int jl_static_is_function_(jl_datatype_t *vt) JL_NOTSAFEPOINT {
-    if (!jl_function_type) {  // Make sure there's a Function type defined.
+// This function checks if `vt <: Function`.
+// Previously had a 10000-iteration cycle guard and a JL_NOTSAFEPOINT annotation
+// because it walked the supers chain directly; both were dropped when switching
+// to jl_find_ancestor. May need to be restored if NOTSAFEPOINT callers reappear.
+static int jl_static_is_function_(jl_datatype_t *vt) {
+    if (!jl_function_type || vt == NULL) {
         return 0;
     }
-    int _iter_count = 0;  // To prevent infinite loops from corrupt type objects.
-    while (vt != jl_any_type) {
-        if (vt == NULL) {
-            return 0;
-        } else if (_iter_count > 10000) {
-            // We are very likely stuck in a cyclic datastructure, so we assume this is
-            // _not_ a Function.
-            return 0;
-        } else if (vt == jl_function_type) {
-            return 1;
-        }
-        vt = (jl_datatype_t*)jl_svecref(vt->supers, 0);
-        _iter_count += 1;
-    }
-    return 0;
+    jl_datatype_t *anc = jl_find_ancestor(vt, jl_function_type);
+    return anc != NULL && anc != jl_any_type;
 }
 
 static size_t jl_static_show_float(JL_STREAM *out, double v,

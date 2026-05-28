@@ -1183,6 +1183,32 @@ JL_DLLEXPORT jl_svec_t *jl_get_datatype_mro(jl_datatype_t *dt)
     return result;
 }
 
+// Find the ancestor in `dt`'s MRO whose typename matches `query`'s typename.
+// Returns that ancestor (i.e. the instance carrying dt-side parameters);
+// jl_any_type if the MRO walked all the way to Any without finding a match;
+// or NULL if the MRO terminated before reaching Any (truncated due to a
+// partial-state ancestor with supers==NULL).
+JL_DLLEXPORT jl_datatype_t *jl_find_ancestor(jl_datatype_t *dt, jl_datatype_t *query)
+{
+    jl_typename_t *qname = query->name;
+    jl_svec_t *mro = jl_get_datatype_mro(dt);
+    JL_GC_PUSH1(&mro);
+    size_t n = jl_svec_len(mro);
+    jl_datatype_t *found = NULL;
+    for (size_t i = 0; i < n; i++) {
+        jl_datatype_t *e = (jl_datatype_t*)jl_svecref(mro, i);
+        if (e->name == qname) {
+            found = e;
+            break;
+        }
+    }
+    if (found == NULL && n > 0 &&
+        (jl_datatype_t*)jl_svecref(mro, n - 1) == jl_any_type)
+        found = jl_any_type;
+    JL_GC_POP();
+    return found;
+}
+
 // bits constructors ----------------------------------------------------------
 
 #if MAX_ATOMIC_SIZE > MAX_POINTERATOMIC_SIZE

@@ -558,18 +558,15 @@ int obviously_disjoint(jl_value_t *a, jl_value_t *b, int specificity)
     if (jl_is_datatype(a) && jl_is_datatype(b)) {
         jl_datatype_t *ad = (jl_datatype_t*)a, *bd = (jl_datatype_t*)b;
         if (ad->name != bd->name) {
-            jl_datatype_t *temp = ad;
-            while (temp != jl_any_type && temp->name != bd->name)
-                temp = (jl_datatype_t*)jl_svecref(temp->supers, 0);
+            jl_datatype_t *temp = jl_find_ancestor(ad, bd);
             if (temp == jl_any_type) {
-                temp = bd;
-                while (temp != jl_any_type && temp->name != ad->name)
-                    temp = (jl_datatype_t*)jl_svecref(temp->supers, 0);
+                temp = jl_find_ancestor(bd, ad);
                 if (temp == jl_any_type)
                     return 1;
-                bd = temp;
+                if (temp != NULL)
+                    bd = temp;
             }
-            else {
+            else if (temp != NULL) {
                 ad = temp;
             }
             if (specificity) {
@@ -1576,9 +1573,8 @@ static int subtype(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int param)
         if (uy == (jl_value_t*)jl_any_type)
             return 1;
         jl_datatype_t *xd = (jl_datatype_t*)ux, *yd = (jl_datatype_t*)uy;
-        while (xd != NULL && xd != jl_any_type && xd->name != yd->name) {
-            xd =  (jl_datatype_t*)jl_svecref(xd->supers, 0);
-        }
+        if (xd != NULL)
+            xd = jl_find_ancestor(xd, yd);
         if (xd == jl_any_type)
             return 0;
     }
@@ -2138,15 +2134,12 @@ static int obvious_subtype(jl_value_t *x, jl_value_t *y, jl_value_t *y0, int *su
                     *subtype = 0;
                     return 1;
                 }
-                jl_datatype_t *temp = (jl_datatype_t*)x;
-                while (temp->name != ((jl_datatype_t*)y)->name) {
-                    temp = (jl_datatype_t*)jl_svecref(temp->supers, 0);
-                    if (temp == NULL) // invalid state during type declaration
-                        return 0;
-                    if (temp == jl_any_type) {
-                        *subtype = 0;
-                        return 1;
-                    }
+                jl_datatype_t *temp = jl_find_ancestor((jl_datatype_t*)x, (jl_datatype_t*)y);
+                if (temp == NULL) // invalid state during type declaration
+                    return 0;
+                if (temp == jl_any_type) {
+                    *subtype = 0;
+                    return 1;
                 }
                 if (obvious_subtype((jl_value_t*)temp, y, y0, subtype) && *subtype)
                     return 1;
@@ -4368,13 +4361,11 @@ static jl_value_t *intersect(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int pa
             return res;
         }
         if (param == 2) return jl_bottom_type;
-        while (xd != jl_any_type && xd->name != yd->name)
-            xd = (jl_datatype_t*)jl_svecref(xd->supers, 0);
-        if (xd == jl_any_type) {
+        xd = jl_find_ancestor(xd, yd);
+        if (xd == NULL || xd == jl_any_type) {
             xd = (jl_datatype_t*)x;
-            while (yd != jl_any_type && yd->name != xd->name)
-                yd = (jl_datatype_t*)jl_svecref(yd->supers, 0);
-            if (yd == jl_any_type)
+            yd = jl_find_ancestor(yd, xd);
+            if (yd == NULL || yd == jl_any_type)
                 return jl_bottom_type;
             return intersect_sub_datatype((jl_datatype_t*)y, xd, e, 1, param);
         }
@@ -5507,7 +5498,14 @@ static int type_morespecific_(jl_value_t *a, jl_value_t *b, jl_value_t *a0, jl_v
         if (tta == jl_typeofbottom_type && (jl_is_kind(b) || jl_is_type_type(b)))
             return 1;
         int super = 0;
-        while (tta != jl_any_type) {
+        jl_svec_t *mro = jl_get_datatype_mro(tta);
+        size_t mlen = jl_svec_len(mro);
+        jl_datatype_t **mro_arr = (jl_datatype_t**)alloca(mlen * sizeof(jl_datatype_t*));
+        for (size_t mi = 0; mi < mlen; mi++)
+            mro_arr[mi] = (jl_datatype_t*)jl_svecref(mro, mi);
+        for (size_t mi = 0; mi < mlen; mi++) {
+            tta = mro_arr[mi];
+            if (tta == jl_any_type) break;
             if (tta->name == ttb->name) {
                 if (super) {
                     if (tta->name != jl_type_typename) return 1;
@@ -5561,7 +5559,7 @@ static int type_morespecific_(jl_value_t *a, jl_value_t *b, jl_value_t *a0, jl_v
                     return 0;
                 return ascore > bscore || adiag > bdiag;
             }
-            tta = (jl_datatype_t*)jl_svecref(tta->supers, 0); super = 1;
+            super = 1;
         }
         return 0;
     }

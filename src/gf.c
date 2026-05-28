@@ -889,16 +889,20 @@ static void foreach_top_nth_typename(void (*f)(jl_typename_t*, int, void*), jl_v
                         *facts |= HAVE_KWCALL;
                 }
                 else {
-                    while (1) {
-                        jl_datatype_t *super = (jl_datatype_t*)jl_svecref(dt->supers, 0);
-                        if (super == jl_function_type) {
+                    jl_svec_t *mro = jl_get_datatype_mro(dt);
+                    JL_GC_PUSH1(&mro);
+                    size_t mlen = jl_svec_len(mro);
+                    for (size_t mi = 1; mi < mlen; mi++) {
+                        jl_datatype_t *next = (jl_datatype_t*)jl_svecref(mro, mi);
+                        if (next == jl_function_type) {
                             *facts |= HAVE_FUNCTION;
                             break;
                         }
-                        if (super == jl_any_type || (jl_datatype_t*)jl_svecref(super->supers, 0) == dt)
+                        if (next == jl_any_type)
                             break;
-                        dt = super;
+                        dt = next;
                     }
+                    JL_GC_POP();
                     f(dt->name, 1, env);
                 }
             }

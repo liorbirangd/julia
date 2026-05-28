@@ -761,16 +761,18 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
                     jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
                     if (super->name == jl_typeofbottom_type->name)
                         super = (jl_datatype_t*)jl_svecref(super->supers, 0); // this was handled above
-                    while (1) {
+                    jl_svec_t *mro = jl_get_datatype_mro(super);
+                    JL_GC_PUSH1(&mro);
+                    size_t mrolen = jl_svec_len(mro);
+                    for (size_t mi = 0; mi < mrolen; mi++) {
+                        jl_datatype_t *ancestor = (jl_datatype_t*)jl_svecref(mro, mi);
                         tname = jl_atomic_load_relaxed(&cache->tname); // reload after callback
-                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)super->name);
+                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)ancestor->name);
                         if (ml != jl_nothing) {
-                            if (!jl_typemap_intersection_visitor(ml, offs+1, closure)) { JL_GC_POP(); return 0; }
+                            if (!jl_typemap_intersection_visitor(ml, offs+1, closure)) { JL_GC_POP(); JL_GC_POP(); return 0; }
                         }
-                        if (super == jl_any_type)
-                            break;
-                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
+                    JL_GC_POP();
                 }
                 else {
                     // else a scan is required to check subtypes of typetype too
@@ -784,16 +786,18 @@ int jl_typemap_intersection_visitor(jl_typemap_t *map, int offs,
                 if (name && jl_type_extract_name_precise(ty, 0)) {
                     jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
                     // direct lookup of concrete types
-                    while (1) {
+                    jl_svec_t *mro = jl_get_datatype_mro(super);
+                    JL_GC_PUSH1(&mro);
+                    size_t mrolen = jl_svec_len(mro);
+                    for (size_t mi = 0; mi < mrolen; mi++) {
+                        jl_datatype_t *ancestor = (jl_datatype_t*)jl_svecref(mro, mi);
                         name1 = jl_atomic_load_relaxed(&cache->name1); // reload after callback
-                        jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)super->name);
+                        jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)ancestor->name);
                         if (ml != jl_nothing) {
-                            if (!jl_typemap_intersection_visitor(ml, offs+1, closure)) { JL_GC_POP(); return 0; }
+                            if (!jl_typemap_intersection_visitor(ml, offs+1, closure)) { JL_GC_POP(); JL_GC_POP(); return 0; }
                         }
-                        if (super == jl_any_type)
-                            break;
-                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
+                    JL_GC_POP();
                 }
                 else {
                     // else a scan is required to check subtypes
@@ -1004,17 +1008,19 @@ jl_typemap_entry_t *jl_typemap_assoc_by_type(
                 jl_value_t *a0 = ty && jl_is_type_type(ty) ? jl_type_extract_name(jl_tparam0(ty), 1) : NULL;
                 if (a0) { // TODO: if we start analyzing Union types in jl_type_extract_name, then a0 might be over-approximated here, leading us to miss possible subtypes
                     jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
-                    while (1) {
+                    jl_svec_t *mro = subtype ? jl_get_datatype_mro(super) : NULL;
+                    JL_GC_PUSH1(&mro);
+                    size_t mrolen = mro ? jl_svec_len(mro) : 1;
+                    for (size_t mi = 0; mi < mrolen; mi++) {
+                        jl_datatype_t *ancestor = mro ? (jl_datatype_t*)jl_svecref(mro, mi) : super;
                         tname = jl_atomic_load_relaxed(&cache->tname); // reload after tree descent (which may hit safepoints)
-                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)super->name);
+                        jl_typemap_t *ml = mtcache_hash_lookup(tname, (jl_value_t*)ancestor->name);
                         if (ml != (void*)jl_nothing) {
                             jl_typemap_entry_t *li = jl_typemap_assoc_by_type(ml, search, offs + 1, subtype);
-                            if (li) return li;
+                            if (li) { JL_GC_POP(); return li; }
                         }
-                        if (super == jl_any_type || !subtype)
-                            break;
-                        super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                     }
+                    JL_GC_POP();
                 }
                 else {
                     if (!ty || !jl_has_empty_intersection((jl_value_t*)jl_type_type, ty)) {
@@ -1043,18 +1049,20 @@ jl_typemap_entry_t *jl_typemap_assoc_by_type(
                     jl_value_t *a0 = jl_type_extract_name(ty, 0);
                     if (a0) { // TODO: if we start analyzing Union types in jl_type_extract_name, then a0 might be over-approximated here, leading us to miss possible subtypes
                         jl_datatype_t *super = (jl_datatype_t*)jl_unwrap_unionall(((jl_typename_t*)a0)->wrapper);
-                        while (1) {
+                        jl_svec_t *mro = subtype ? jl_get_datatype_mro(super) : NULL;
+                        JL_GC_PUSH1(&mro);
+                        size_t mrolen = mro ? jl_svec_len(mro) : 1;
+                        for (size_t mi = 0; mi < mrolen; mi++) {
+                            jl_datatype_t *ancestor = mro ? (jl_datatype_t*)jl_svecref(mro, mi) : super;
                             name1 = jl_atomic_load_relaxed(&cache->name1); // reload after tree descent (which may hit safepoints)
-                            jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)super->name);
+                            jl_typemap_t *ml = mtcache_hash_lookup(name1, (jl_value_t*)ancestor->name);
                             if (ml != (void*)jl_nothing) {
                                 jl_typemap_entry_t *li =
                                     jl_typemap_assoc_by_type(ml, search, offs + 1, subtype);
-                                if (li) return li;
+                                if (li) { JL_GC_POP(); return li; }
                             }
-                            if (super == jl_any_type || !subtype)
-                                break;
-                            super = (jl_datatype_t*)jl_svecref(super->supers, 0);
                         }
+                        JL_GC_POP();
                     }
                 }
                 else {
@@ -1202,16 +1210,18 @@ jl_typemap_entry_t *jl_typemap_level_assoc_exact(jl_typemap_level_t *cache, jl_v
             if (name) {
                 if (ty != (jl_value_t*)jl_datatype_type)
                     a1 = jl_unwrap_unionall(((jl_typename_t*)name)->wrapper);
-                while (1) {
+                jl_svec_t *mro = jl_get_datatype_mro((jl_datatype_t*)a1);
+                JL_GC_PUSH1(&mro);
+                size_t mrolen = jl_svec_len(mro);
+                for (size_t mi = 0; mi < mrolen; mi++) {
+                    jl_datatype_t *ancestor = (jl_datatype_t*)jl_svecref(mro, mi);
                     tname = jl_atomic_load_relaxed(&cache->tname); // reload after tree descent (which may hit safepoints)
                     jl_typemap_t *ml_or_cache = mtcache_hash_lookup(
-                            tname, (jl_value_t*)((jl_datatype_t*)a1)->name);
+                            tname, (jl_value_t*)ancestor->name);
                     jl_typemap_entry_t *ml = jl_typemap_assoc_exact(ml_or_cache, arg1, args, n, offs+1, world);
-                    if (ml) return ml;
-                    if (a1 == (jl_value_t*)jl_any_type)
-                        break;
-                    a1 = (jl_value_t*)jl_svecref(((jl_datatype_t*)a1)->supers, 0);
+                    if (ml) { JL_GC_POP(); return ml; }
                 }
+                JL_GC_POP();
             }
             else {
                 // couldn't figure out unique `name` initial point, so must scan all for matches
@@ -1233,16 +1243,18 @@ jl_typemap_entry_t *jl_typemap_level_assoc_exact(jl_typemap_level_t *cache, jl_v
         }
         jl_genericmemory_t *name1 = jl_atomic_load_relaxed(&cache->name1);
         if (name1 != (jl_genericmemory_t*)jl_an_empty_memory_any) {
-            while (1) {
+            jl_svec_t *mro = jl_get_datatype_mro((jl_datatype_t*)ty);
+            JL_GC_PUSH1(&mro);
+            size_t mrolen = jl_svec_len(mro);
+            for (size_t mi = 0; mi < mrolen; mi++) {
+                jl_datatype_t *ancestor = (jl_datatype_t*)jl_svecref(mro, mi);
                 name1 = jl_atomic_load_relaxed(&cache->name1); // reload after tree descent (which may hit safepoints)
                 jl_typemap_t *ml_or_cache = mtcache_hash_lookup(
-                        name1, (jl_value_t*)((jl_datatype_t*)ty)->name);
+                        name1, (jl_value_t*)ancestor->name);
                 jl_typemap_entry_t *ml = jl_typemap_assoc_exact(ml_or_cache, arg1, args, n, offs+1, world);
-                if (ml) return ml;
-                if (ty == (jl_value_t*)jl_any_type)
-                    break;
-                ty = (jl_value_t*)jl_svecref(((jl_datatype_t*)ty)->supers, 0);
+                if (ml) { JL_GC_POP(); return ml; }
             }
+            JL_GC_POP();
         }
     }
     jl_typemap_entry_t *linear = jl_atomic_load_relaxed(&cache->linear);
