@@ -2370,17 +2370,29 @@ JL_CALLABLE(jl_f__typebody)
         // able to compute the layout of the object before needing to
         // publish it, so we must assume it cannot be inlined, if that
         // check passes, then we also still need to check the fields too.
-        if (!dt->name->mutabl && (nf == 0 || !references_name((jl_value_t*)jl_svecref(dt->supers, 0), dt->name, 0, 1))) {
-            int mayinlinealloc = 1;
-            size_t i;
-            for (i = 0; i < nf; i++) {
-                jl_value_t *fld = jl_svecref(ft, i);
-                if (references_name(fld, dt->name, 1, 1)) {
-                    mayinlinealloc = 0;
-                    break;
+        if (!dt->name->mutabl) {
+            int supers_ok = 1;
+            if (nf > 0) {
+                size_t nsupers = jl_svec_len(dt->supers);
+                for (size_t si = 0; si < nsupers; si++) {
+                    if (references_name(jl_svecref(dt->supers, si), dt->name, 0, 1)) {
+                        supers_ok = 0;
+                        break;
+                    }
                 }
             }
-            dt->name->mayinlinealloc = mayinlinealloc;
+            if (supers_ok) {
+                int mayinlinealloc = 1;
+                size_t i;
+                for (i = 0; i < nf; i++) {
+                    jl_value_t *fld = jl_svecref(ft, i);
+                    if (references_name(fld, dt->name, 1, 1)) {
+                        mayinlinealloc = 0;
+                        break;
+                    }
+                }
+                dt->name->mayinlinealloc = mayinlinealloc;
+            }
         }
     }
     {
@@ -2421,18 +2433,22 @@ static int equiv_type(jl_value_t *ta, jl_value_t *tb)
            : (dtb->name->constfields != NULL &&
               memcmp(dta->name->constfields, dtb->name->constfields, (jl_svec_len(dta->name->names) + 31) / 32 * sizeof(uint32_t)) == 0)) &&
           jl_egal((jl_value_t*)jl_field_names(dta), (jl_value_t*)jl_field_names(dtb)) &&
-          jl_nparams(dta) == jl_nparams(dtb)))
+          jl_nparams(dta) == jl_nparams(dtb) &&
+          jl_svec_len(dta->supers) == jl_svec_len(dtb->supers)))
         return 0;
     jl_value_t *a=NULL, *b=NULL;
     int ok = 1;
     JL_GC_PUSH2(&a, &b);
-    a = jl_rewrap_unionall((jl_value_t*)jl_svecref(dta->supers, 0), dta->name->wrapper);
-    b = jl_rewrap_unionall((jl_value_t*)jl_svecref(dtb->supers, 0), dtb->name->wrapper);
-    // if tb recursively refers to itself in its supertype, assume that it refers to ta
-    // before checking whether the supertypes are equal
-    b = jl_substitute_datatype(b, dtb, dta);
-    if (!jl_types_equal(a, b))
-        goto no;
+    size_t nsupers = jl_svec_len(dta->supers);
+    for (size_t si = 0; si < nsupers; si++) {
+        a = jl_rewrap_unionall((jl_value_t*)jl_svecref(dta->supers, si), dta->name->wrapper);
+        b = jl_rewrap_unionall((jl_value_t*)jl_svecref(dtb->supers, si), dtb->name->wrapper);
+        // if tb recursively refers to itself in its supertype, assume that it refers to ta
+        // before checking whether the supertypes are equal
+        b = jl_substitute_datatype(b, dtb, dta);
+        if (!jl_types_equal(a, b))
+            goto no;
+    }
     {
         JL_TRY {
             a = jl_apply_type(dtb->name->wrapper, jl_svec_data(dta->parameters), jl_nparams(dta));

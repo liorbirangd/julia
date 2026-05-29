@@ -385,37 +385,22 @@ exit:
     }
 }
 
-static unsigned jl_supertype_height(jl_datatype_t *dt) JL_NOTSAFEPOINT
-{
-    unsigned height = 1;
-    while (dt != jl_any_type) {
-        height++;
-        dt = (jl_datatype_t*)jl_svecref(dt->supers, 0);
-    }
-    return height;
-}
-
 // return true if a and b might intersect in the type domain (over just their type-names)
-static int tname_intersection_dt(jl_datatype_t *a, jl_typename_t *bname, unsigned ha) JL_NOTSAFEPOINT
+static int tname_intersection_dt(jl_datatype_t *a, jl_typename_t *bname)
 {
     if (a == jl_any_type)
         return 1;
+    if (bname == jl_any_type->name)
+        return 1;
     jl_datatype_t *b = (jl_datatype_t*)jl_unwrap_unionall(bname->wrapper);
-    unsigned hb = 1;
-    while (b != jl_any_type) {
-        if (a->name == b->name)
-            return 1;
-        hb++;
-        b = (jl_datatype_t*)jl_svecref(b->supers, 0);
-    }
-    while (ha > hb) {
-        a = (jl_datatype_t*)jl_svecref(a->supers, 0);
-        ha--;
-    }
-    return a->name == bname;
+    jl_datatype_t *anc = jl_find_ancestor(b, a);
+    if (anc != NULL && anc != jl_any_type)
+        return 1;
+    anc = jl_find_ancestor(a, b);
+    return anc != NULL && anc != jl_any_type;
 }
 
-static int tname_intersection(jl_value_t *a, jl_typename_t *bname, int8_t tparam) JL_NOTSAFEPOINT
+static int tname_intersection(jl_value_t *a, jl_typename_t *bname, int8_t tparam)
 {
     if (a == (jl_value_t*)jl_any_type)
         return 1;
@@ -434,7 +419,7 @@ static int tname_intersection(jl_value_t *a, jl_typename_t *bname, int8_t tparam
             if (!jl_is_datatype(a))
                 return tname_intersection(a, bname, 0);
         }
-        return tname_intersection_dt((jl_datatype_t*)a, bname, jl_supertype_height((jl_datatype_t*)a));
+        return tname_intersection_dt((jl_datatype_t*)a, bname);
     }
     return 0;
 }
@@ -457,7 +442,6 @@ static int jl_typemap_intersection_memory_visitor(jl_genericmemory_t *a, jl_valu
     JL_GC_PUSH1(&a);
     size_t i, l = a->length;
     _Atomic(jl_typemap_t*) *data = (_Atomic(jl_typemap_t*)*) a->ptr;
-    unsigned height = 0;
     jl_datatype_t *tydt = jl_any_type;
     if (tparam & 2) {
         // try to extract a description of ty for intersections, but since we
@@ -476,8 +460,6 @@ static int jl_typemap_intersection_memory_visitor(jl_genericmemory_t *a, jl_valu
             ty = (jl_value_t*)jl_any_type;
         else if (tydt == NULL)
             tydt = jl_any_type;
-        else
-            height = jl_supertype_height(tydt);
     }
     for (i = 0; i < l; i += 2) {
         jl_value_t *t = jl_atomic_load_relaxed(&data[i]);
@@ -489,7 +471,7 @@ static int jl_typemap_intersection_memory_visitor(jl_genericmemory_t *a, jl_valu
             JL_GC_PROMISE_ROOTED(ml);
             if (tydt == jl_any_type ?
                     tname_intersection(ty, (jl_typename_t*)t, tparam & 1) :
-                    tname_intersection_dt(tydt, (jl_typename_t*)t, height)) {
+                    tname_intersection_dt(tydt, (jl_typename_t*)t)) {
                 if ((tparam & 1) && t == (jl_value_t*)jl_typeofbottom_type->name) // skip Type{Union{}} and Type{typeof(Union{})}, since the caller should have already handled those
                     continue;
                 if (jl_is_genericmemory(ml)) {

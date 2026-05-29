@@ -2838,18 +2838,24 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
             jl_svec_t *supers = (jl_svec_t*)jl_svecref(info, 5);
             if ( supers != NULL&& jl_svec_len(supers) > 0 &&  jl_svecref(supers, 0) != jl_nothing) {
                 const char *type_name = jl_symbol_name(tv->name);
+                size_t nsupers = jl_svec_len(supers);
+                jl_svec_t *resolved_supers = NULL;
                 jl_value_t *resolved_super = NULL;
-                JL_GC_PUSH3(&tv, &supers, &resolved_super);
-                resolved_super = resolve_type_refs(jl_svecref(supers, 0), &subst_map);
-                // Check self-subtyping before jl_check_valid_supertype, which
-                // calls jl_subtype and would crash on types with super == NULL.
-                if (jl_is_datatype(resolved_super) &&
-                    datatypes[i]->name == ((jl_datatype_t*)resolved_super)->name)
-                    jl_errorf("invalid subtyping in definition of %s: a type cannot subtype itself.", type_name);
-                const char *error = jl_check_valid_supertype(resolved_super);
-                if (error)
-                    jl_errorf("invalid subtyping in definition of %s: %s.", type_name, error);
-                datatypes[i]->supers = jl_svec1((jl_value_t*)resolved_super);
+                JL_GC_PUSH4(&tv, &supers, &resolved_supers, &resolved_super);
+                resolved_supers = jl_alloc_svec(nsupers);
+                for (size_t si = 0; si < nsupers; si++) {
+                    resolved_super = resolve_type_refs(jl_svecref(supers, si), &subst_map);
+                    // Check self-subtyping before jl_check_valid_supertype, which
+                    // calls jl_subtype and would crash on types with super == NULL.
+                    if (jl_is_datatype(resolved_super) &&
+                        datatypes[i]->name == ((jl_datatype_t*)resolved_super)->name)
+                        jl_errorf("invalid subtyping in definition of %s: a type cannot subtype itself.", type_name);
+                    const char *error = jl_check_valid_supertype(resolved_super);
+                    if (error)
+                        jl_errorf("invalid subtyping in definition of %s: %s.", type_name, error);
+                    jl_svecset(resolved_supers, si, resolved_super);
+                }
+                datatypes[i]->supers = resolved_supers;
                 jl_gc_wb(datatypes[i], datatypes[i]->supers);
                 JL_GC_POP();
             }
@@ -2914,7 +2920,12 @@ JL_DLLEXPORT jl_value_t *jl_resolve_typegroup(jl_module_t *module, jl_svec_t *ty
                 // we can't inline-allocate (the layout may not be known yet).
                 htable_t visited;
                 htable_new(&visited, 8);
-                int super_refs = is_typename_reachable((jl_value_t*)jl_svecref(dt->supers, 0), dt->name, &visited);
+                int super_refs = 0;
+                size_t nsupers = jl_svec_len(dt->supers);
+                for (size_t si = 0; si < nsupers && !super_refs; si++) {
+                    if (is_typename_reachable((jl_value_t*)jl_svecref(dt->supers, si), dt->name, &visited))
+                        super_refs = 1;
+                }
                 htable_free(&visited);
                 if (nf == 0 || !super_refs) {
                     htable_new(&visited, 8);

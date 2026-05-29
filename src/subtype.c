@@ -1613,13 +1613,20 @@ static int subtype(jl_value_t *x, jl_value_t *y, jl_stenv_t *e, int param)
             int issub = subtype((jl_value_t*)jl_type_type, y, e, param);
             return issub;
         }
-        while (xd != jl_any_type && xd->name != yd->name) {
-            if (xd->supers == NULL) {
-                assert(xd->parameters && jl_is_typename(xd->name));
-                jl_errorf("circular type parameter constraint in definition of %s", jl_symbol_name(xd->name->name));
+        jl_svec_t *mro = jl_get_datatype_mro(xd);
+        JL_GC_PUSH1(&mro);
+        size_t mlen = jl_svec_len(mro);
+        jl_datatype_t *anc = jl_any_type;
+        for (size_t mi = 0; mi < mlen; mi++) {
+            jl_datatype_t *me = (jl_datatype_t*)jl_svecref(mro, mi);
+            if (me->name == yd->name) { anc = me; break; }
+            if (me != jl_any_type && (me->supers == NULL || jl_svec_len(me->supers) == 0)) {
+                assert(me->parameters && jl_is_typename(me->name));
+                jl_errorf("circular type parameter constraint in definition of %s", jl_symbol_name(me->name->name));
             }
-            xd = (jl_datatype_t*)jl_svecref(xd->supers, 0);
         }
+        JL_GC_POP();
+        xd = anc;
         if (xd == jl_any_type) return 0;
         if (xd->name == jl_tuple_typename)
             return subtype_tuple(xd, yd, e, param);
@@ -3904,8 +3911,11 @@ static jl_value_t *intersect_sub_datatype(jl_datatype_t *xd, jl_datatype_t *yd, 
     // if that attempt fails, then return bottom
     // otherwise return xd (finish_unionall will later handle propagating those constraints)
     assert(e->Loffset == 0);
-    jl_value_t *isuper = R ? intersect((jl_value_t*)yd, (jl_value_t*)jl_svecref(xd->supers, 0), e, param) :
-                             intersect((jl_value_t*)jl_svecref(xd->supers, 0), (jl_value_t*)yd, e, param);
+    jl_datatype_t *anc = jl_find_ancestor(xd, yd);
+    if (anc == NULL || anc == jl_any_type)
+        return jl_bottom_type;
+    jl_value_t *isuper = R ? intersect((jl_value_t*)yd, (jl_value_t*)anc, e, param) :
+                             intersect((jl_value_t*)anc, (jl_value_t*)yd, e, param);
     if (isuper == jl_bottom_type)
         return jl_bottom_type;
     return (jl_value_t*)xd;

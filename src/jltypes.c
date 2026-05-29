@@ -2426,15 +2426,24 @@ static jl_value_t *inst_datatype_inner(jl_datatype_t *dt, jl_svec_t *p, jl_value
         ndt->supers = jl_svec1(jl_any_type);
     }
     else if (dt->supers!=NULL && jl_svec_len(dt->supers) > 0) {
-        jl_value_t *super = inst_type_w_((jl_value_t*)jl_svecref(dt->supers, 0), env, stack, check, nothrow);
-        if (nothrow && super == NULL) {
-            if (cacheable)
-                JL_UNLOCK(&typecache_lock);
-            JL_GC_POP();
-            return NULL;
+        size_t nsupers = jl_svec_len(dt->supers);
+        jl_svec_t *supers = NULL;
+        JL_GC_PUSH1(&supers);
+        supers = jl_alloc_svec(nsupers);
+        for (size_t si = 0; si < nsupers; si++) {
+            jl_value_t *super = inst_type_w_((jl_value_t*)jl_svecref(dt->supers, si), env, stack, check, nothrow);
+            if (nothrow && super == NULL) {
+                if (cacheable)
+                    JL_UNLOCK(&typecache_lock);
+                JL_GC_POP();
+                JL_GC_POP();
+                return NULL;
+            }
+            jl_svecset(supers, si, super);
         }
-        ndt->supers = jl_svec1((jl_value_t*)super);
+        ndt->supers = supers;
         jl_gc_wb(ndt, ndt->supers);
+        JL_GC_POP();
     }
     jl_svec_t *ftypes = dt->types;
     if (ftypes == NULL)
@@ -2927,8 +2936,17 @@ void jl_reinstantiate_inner_types(jl_datatype_t *t) // can throw!
         for (i = 0; i < n; i++)
             env[i].val = jl_svecref(ndt->parameters, i);
 
-        ndt->supers = jl_svec1((jl_value_t*)inst_type_w_((jl_value_t*)jl_svecref(t->supers, 0), &env[n - 1], &top, 1, 0));
+        size_t nsupers = jl_svec_len(t->supers);
+        jl_svec_t *supers = NULL;
+        JL_GC_PUSH1(&supers);
+        supers = jl_alloc_svec(nsupers);
+        for (size_t si = 0; si < nsupers; si++) {
+            jl_value_t *super = inst_type_w_((jl_value_t*)jl_svecref(t->supers, si), &env[n - 1], &top, 1, 0);
+            jl_svecset(supers, si, super);
+        }
+        ndt->supers = supers;
         jl_gc_wb(ndt, ndt->supers);
+        JL_GC_POP();
     }
 
     if (t->types != jl_emptysvec) {
