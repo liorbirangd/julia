@@ -97,10 +97,15 @@ function typejoin(@nospecialize(a), @nospecialize(b))
     elseif b <: Tuple
         return Any
     end
-    while !(b === Any)
+    amro = mro(a)
+    bmro = mro(b)
+    ak=1
+    bk=1
+    while !(b === Any) && bk<=length(bmro)
         if a <: b.name.wrapper
-            while !(a.name === b.name)
-                a = supertype(a)::DataType
+            while !(a.name === b.name) && ak+1<=length(amro)
+                ak += 1
+                a = amro[ak]
             end
             if a.name === Type.body.name
                 ap = a.parameters[1]
@@ -135,7 +140,11 @@ function typejoin(@nospecialize(a), @nospecialize(b))
             end
             return aprimary
         end
-        b = supertype(b)::DataType
+        bk += 1
+        if bk > length(bmro)
+            break
+        end
+        b = bmro[bk]
     end
     return Any
 end

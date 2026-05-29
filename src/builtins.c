@@ -2142,10 +2142,10 @@ static void jl_set_datatype_super(jl_datatype_t *tt, jl_svec_t *supers)
 {
     size_t n = jl_svec_len(supers);
     // jl_printf(JL_STDERR, "DBG[setsuper] %s <: ", jl_symbol_name(tt->name->name));
-    for (size_t i = 0; i < n; i++) {
-        // if (i > 0) jl_printf(JL_STDERR, ", ");
-        jl_static_show(JL_STDERR, jl_svecref(supers, i));
-    }
+    // for (size_t i = 0; i < n; i++) {
+    //     if (i > 0) jl_printf(JL_STDERR, ", ");
+    //     jl_static_show(JL_STDERR, jl_svecref(supers, i));
+    // }
     // jl_printf(JL_STDERR, "  (n=%zu)\n", n);
     // Check context-specific conditions first, before jl_check_valid_supertype
     // which calls jl_subtype and would crash walking the supertype chain of a

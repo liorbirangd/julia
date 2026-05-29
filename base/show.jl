@@ -1250,11 +1250,25 @@ function show_at_namedtuple(io::IO, syms::Tuple, types::DataType)
 end
 
 function show_supertypes(io::IO, typ::DataType)
-    print(io, typ)
-    while typ != Any
-        typ = supertype(typ)
-        print(io, " <: ", typ)
+    _show_supertypes(io, typ, DataType[], Ref(true))
+end
+
+function _show_supertypes(io::IO, typ::DataType, path::Vector{DataType}, first::Ref{Bool})
+    push!(path, typ)
+    if typ === Any
+        first[] || print(io, '\n')
+        first[] = false
+        for i in 1:length(path)
+            i == 1 || print(io, " <: ")
+            print(io, path[i])
+        end
+    else
+        sups = typ.supers
+        for i in 1:length(sups)
+            _show_supertypes(io, sups[i]::DataType, path, first)
+        end
     end
+    pop!(path)
 end
 
 show_supertypes(typ::DataType) = show_supertypes(stdout, typ)
@@ -2959,7 +2973,8 @@ function dump(io::IOContext, x::DataType, n::Int, indent)
     isabstracttype(x) && print(io, "abstract type ")
     print(io, x)
     if x !== Any
-        print(io, " <: ", supertype(x))
+        print(io, " <: ")
+        join(io, supertype(x), ", ")
     end
     if n > 0 && !(x <: Tuple) && !isabstracttype(x)
         tvar_io::IOContext = io

@@ -349,7 +349,6 @@ function summarize(io::IO, TT::Type, binding::Binding)
             Base.ismutabletype(T)  ? "mutable struct " :
             Base.isstructtype(T) ? "struct " :
             "primitive type ")
-        supert = supertype(T)
         println(io, T)
         println(io, "```")
         if !Base.isabstracttype(T) && T.name !== Tuple.name && !isempty(fieldnames(T))
@@ -370,7 +369,7 @@ function summarize(io::IO, TT::Type, binding::Binding)
             end
             println(io, "```")
         end
-        if supert != Any
+        if supertype(T, 1) != Any
             println(io, "# Supertype Hierarchy")
             println(io, "```")
             Base.show_supertypes(io, T)

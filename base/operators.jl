@@ -70,28 +70,22 @@ Supertype operator, equivalent to `T2 <: T1`.
 """
     supertype(T::Union{DataType, UnionAll})
 
-Return the direct supertype of type `T`.
+Return the direct supertypes of type `T` as a [`Core.SimpleVector`](@ref).
 `T` can be a [`DataType`](@ref) or a [`UnionAll`](@ref) type. Does not support
 type [`Union`](@ref)s. Also see info on [Types](@ref man-types).
 
 # Examples
 ```jldoctest
 julia> supertype(Int32)
-Signed
+svec(Signed)
 
 julia> supertype(Vector)
-DenseVector (alias for DenseArray{T, 1} where T)
+svec(DenseVector)
 ```
 """
-# supertype(T::DataType) = (@_total_meta; begin
-#     args = Any[T.supers, 1]
-#     ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
-# end)
-supertype(T::DataType) = (@_total_meta; begin
-    args = Any[T.supers, 1]
-    ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)
-end)
-supertype(T::UnionAll) = (@_total_meta; UnionAll(T.var, supertype(T.body)))
+supertype(T::DataType) = (@_total_meta; T.supers)
+supertype(T::UnionAll) = (@_total_meta;
+    Core.svec((UnionAll(T.var, s) for s in supertype(T.body))...))
 supertype(T::DataType, i::Int) = (@_total_meta; begin
     args = Any[T.supers, i]
     ccall(:jl_f__svec_ref, Any, (Ptr{Cvoid}, Ptr{Any}, UInt32), C_NULL, args, 2)

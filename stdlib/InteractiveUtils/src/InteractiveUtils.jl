@@ -268,7 +268,7 @@ function _subtypes_in!(mods::Array, @nospecialize(x::Type))
                 t = getglobal(m, s)
                 dt = isa(t, UnionAll) ? unwrap_unionall(t) : t
                 if isa(dt, DataType)
-                    if dt.name.name === s && dt.name.module == m && supertype(dt).name == xt.name
+                    if dt.name.name === s && dt.name.module == m && any(p -> p.name == xt.name, supertype(dt))
                         ti = typeintersect(t, x)
                         ti != Bottom && push!(sts, ti)
                     end
@@ -317,11 +317,10 @@ julia> supertypes(Int)
 (Int64, Signed, Integer, Real, Number, Any)
 ```
 """
-function supertypes(T::Type)
-    S = supertype(T)
+function supertypes(T::DataType)
     # note: we return a tuple here, not an Array as for subtypes, because in
     #       the future we could evaluate this function statically if desired.
-    return S === T ? (T,) : (T, supertypes(S)...)
+    return (Base.mro(T)...,)
 end
 
 # TODO: @deprecate peakflops to LinearAlgebra

@@ -59,10 +59,9 @@ function is_derived_type(@nospecialize(t), @nospecialize(c), mindepth::Int)
         end
         if isa(t, DataType)
             # see if it is one of the supertypes of a parameter
-            super = supertype(c)
-            while super !== Any
-                t === super && return true
-                super = supertype(super)
+            c_mro = mro(c)
+            for i in 2:length(c_mro)-1
+                t === c_mro[i] && return true
             end
         end
         # see if it was extracted from a type parameter
@@ -756,25 +755,16 @@ end
         return nothing # fast path
     end
     Any.name === aname && return aname
-    a = unwrap_unionall(aname.wrapper)
-    heighta = 0
-    while a !== Any
-        heighta += 1
-        a = supertype(a)
+    Any.name === bname && return bname
+    a = unwrap_unionall(aname.wrapper)::DataType
+    b = unwrap_unionall(bname.wrapper)::DataType
+    for s in mro(b)
+        s.name === aname && return aname
     end
-    b = unwrap_unionall(bname.wrapper)
-    heightb = 0
-    while b !== Any
-        b.name === aname && return aname
-        heightb += 1
-        b = supertype(b)
+    for s in mro(a)
+        s.name === bname && return bname
     end
-    a = unwrap_unionall(aname.wrapper)
-    while heighta > heightb
-        a = supertype(a)
-        heighta -= 1
-    end
-    return a.name === bname ? bname : nothing
+    return nothing
 end
 
 @nospecializeinfer @noinline function tmerge_types_slow(@nospecialize(typea::Type), @nospecialize(typeb::Type))
@@ -832,12 +822,18 @@ end
                         wr = ijname.wrapper
                         uw = unwrap_unionall(wr)::DataType
                         ui = unwrap_unionall(ti)::DataType
-                        while ui.name !== ijname
-                            ui = supertype(ui)
+                        for s in mro(ui)
+                            if s.name === ijname
+                                ui = s::DataType
+                                break
+                            end
                         end
                         uj = unwrap_unionall(tj)::DataType
-                        while uj.name !== ijname
-                            uj = supertype(uj)
+                        for s in mro(uj)
+                            if s.name === ijname
+                                uj = s::DataType
+                                break
+                            end
                         end
                         p = Vector{Any}(undef, length(uw.parameters))
                         usep = true

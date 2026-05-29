@@ -543,7 +543,7 @@ function serialize_typename(s::AbstractSerializer, t::Core.TypeName)
     serialize(s, t.name)
     serialize(s, t.names)
     primary = unwrap_unionall(t.wrapper)
-    serialize(s, primary.super)
+    serialize(s, supertype(primary, 1))
     serialize(s, primary.parameters)
     serialize(s, primary.types)
     serialize(s, Base.issingletontype(primary))
@@ -577,7 +577,7 @@ function should_send_whole_type(s, t::DataType)
     mod = tn.module
     mod === __deserialized_types__ && return true
     isanonfunction = mod === Main && # only Main
-        t.super === Function && # only Functions
+        supertype(t, 1) === Function && # only Functions
         unsafe_load(unsafe_convert(Ptr{UInt8}, tn.name)) == UInt8('#') && # hidden type
         (!isdefined(mod, name) || t != typeof(getglobal(mod, name))) # XXX: 95% accurate test for this being an inner function
         # TODO: more accurate test? (tn.name !== "#" name)

@@ -330,11 +330,13 @@ function invoke_interp_compiler(interp, fname::Symbol, args...)
         return invoke_default_compiler(fname, args...)
     else
         T = typeof(interp)
-        while true
-            Tname = typename(T).name
+        for ancestor in mro(T)
+            Tname = typename(ancestor).name
             Tname === :Any && error("Expected AbstractInterpreter")
-            Tname === :AbstractInterpreter && break
-            T = supertype(T)
+            if Tname === :AbstractInterpreter
+                T = ancestor
+                break
+            end
         end
         return getglobal(typename(T).module, fname)(args...)
     end
@@ -345,11 +347,13 @@ function invoke_mt_compiler(mt, fname::Symbol, args...)
         return invoke_default_compiler(fname, args...)
     else
         T = typeof(mt)
-        while true
-            Tname = typename(T).name
+        for ancestor in mro(T)
+            Tname = typename(ancestor).name
             Tname === :Any && error("Expected MethodTableView")
-            Tname === :MethodTableView && break
-            T = supertype(T)
+            if Tname === :MethodTableView
+                T = ancestor
+                break
+            end
         end
         return getglobal(typename(T).module, fname)(args...)
     end
