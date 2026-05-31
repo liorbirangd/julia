@@ -1606,7 +1606,7 @@ jl_method_instance_t *cache_method(
         if (mc) {
             jl_genericmemory_t *leafcache = jl_atomic_load_relaxed(&mc->leafcache);
             jl_typemap_entry_t *entry = lookup_leafcache(leafcache, (jl_value_t*)tt, world);
-            if (entry) {
+            if (entry && entry->func.linfo->def.method == definition) {
                 if (mc) JL_UNLOCK(&mc->writelock);
                 return entry->func.linfo;
             }
@@ -1615,7 +1615,7 @@ jl_method_instance_t *cache_method(
         jl_typemap_t *cacheentry = jl_atomic_load_relaxed(cache);
         assert(cacheentry != NULL);
         jl_typemap_entry_t *entry = jl_typemap_assoc_by_type(cacheentry, &search, offs, /*subtype*/1);
-        if (entry && entry->func.value) {
+        if (entry && entry->func.value && entry->func.linfo->def.method == definition) {
             if (mc) JL_UNLOCK(&mc->writelock);
             return entry->func.linfo;
         }
@@ -1934,10 +1934,52 @@ JL_DLLEXPORT jl_typemap_entry_t *jl_mt_find_cache_entry(jl_methcache_t *mc JL_PR
     return entry;
 }
 
+static int dt_has_mi(jl_datatype_t *dt)
+{
+    while (dt != NULL) {
+        jl_svec_t *supers = dt->supers;
+        if (supers == NULL)
+            return 0;
+        size_t n = jl_svec_len(supers);
+        if (n > 1)
+            return 1;
+        if (n == 0)
+            return 0;
+        jl_datatype_t *parent = (jl_datatype_t*)jl_svecref(supers, 0);
+        if (parent == dt)
+            return 0;
+        dt = parent;
+    }
+    return 0;
+}
+
+static int query_involves_mi(jl_value_t *type, jl_datatype_t **out_mi_dt, size_t *out_idx)
+{
+    jl_value_t *unw = jl_unwrap_unionall(type);
+    if (!jl_is_tuple_type(unw))
+        return 0;
+    size_t l = jl_nparams(unw);
+    for (size_t i = 0; i < l; i++) {
+        jl_value_t *p = jl_tparam(unw, i);
+        if (jl_is_vararg(p))
+            p = jl_unwrap_vararg(p);
+        p = jl_unwrap_unionall(p);
+        if (!jl_is_datatype(p))
+            continue;
+        jl_datatype_t *dt = (jl_datatype_t*)p;
+        if (dt_has_mi(dt)) {
+            if (out_mi_dt) *out_mi_dt = dt;
+            if (out_idx) *out_idx = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static jl_method_instance_t *jl_mt_assoc_by_type(jl_methtable_t *mt, jl_methcache_t *mc JL_PROPAGATES_ROOT, jl_datatype_t *tt JL_MAYBE_UNROOTED, size_t world)
 {
     jl_typemap_entry_t *entry = jl_mt_find_cache_entry(mc, tt, world);
-    if (entry)
+    if (0 && entry)
         return entry->func.linfo;
     assert(tt->isdispatchtuple || tt->hasfreetypevars);
     JL_TIMING(METHOD_LOOKUP_SLOW, METHOD_LOOKUP_SLOW);
@@ -1946,7 +1988,7 @@ static jl_method_instance_t *jl_mt_assoc_by_type(jl_methtable_t *mt, jl_methcach
     JL_LOCK(&mc->writelock);
     jl_method_instance_t *mi = NULL;
     entry = jl_mt_find_cache_entry(mc, tt, world);
-    if (entry)
+    if (0 && entry)
         mi = entry->func.linfo;
     if (!mi) {
         size_t min_valid = 0;
@@ -1970,6 +2012,7 @@ struct matches_env {
     jl_typemap_entry_t *newentry;
     jl_value_t *shadowed;
     jl_typemap_entry_t *replaced;
+    int mi_involved;
 };
 
 static int get_intersect_visitor(jl_typemap_entry_t *oldentry, struct typemap_intersection_env *closure0)
@@ -1991,7 +2034,7 @@ static int get_intersect_visitor(jl_typemap_entry_t *oldentry, struct typemap_in
     // This should be rarely true (in fact, get_intersect_visitor should be
     // rarely true), but might as well skip the rest of the scan fast anyways
     // since we can.
-    if (closure->match.issubty) {
+    if (closure->match.issubty && !closure->mi_involved) {
         int only = jl_atomic_load_relaxed(&oldmethod->dispatch_status) & METHOD_SIG_LATEST_ONLY;
         if (only) {
             size_t len = jl_array_nrows(closure->shadowed);
@@ -2023,7 +2066,8 @@ static jl_value_t *get_intersect_matches(jl_typemap_t *defs, jl_typemap_entry_t 
     struct matches_env env = {{get_intersect_visitor, (jl_value_t*)type, va, /* .search_slurp = */ 0,
             /* .min_valid = */ world, /* .max_valid = */ world,
             /* .ti = */ NULL, /* .env = */ jl_emptysvec, /* .issubty = */ 0},
-        /* .newentry = */ newentry, /* .shadowed */ NULL, /* .replaced */ NULL};
+        /* .newentry = */ newentry, /* .shadowed */ NULL, /* .replaced */ NULL,
+        /* .mi_involved = */ query_involves_mi((jl_value_t*)type, NULL, NULL)};
     JL_GC_PUSH3(&env.match.env, &env.match.ti, &env.shadowed);
     jl_typemap_intersection_visitor(defs, 0, &env.match);
     env.match.env = NULL;
@@ -3211,7 +3255,7 @@ JL_DLLEXPORT jl_method_instance_t *jl_method_lookup(jl_value_t **args, size_t na
     jl_methcache_t *mc = jl_method_table->cache;
     jl_typemap_t *cache = jl_atomic_load_relaxed(&mc->cache); // XXX: gc root for this?
     jl_typemap_entry_t *entry = jl_typemap_assoc_exact(cache, args[0], &args[1], nargs, jl_cachearg_offset(), world);
-    if (entry)
+    if (0 && entry)
         return entry->func.linfo;
     jl_tupletype_t *tt = arg_type_tuple(args[0], &args[1], nargs);
     return jl_mt_assoc_by_type(jl_method_table, mc, tt, world);
@@ -4249,7 +4293,7 @@ STATIC_INLINE jl_method_instance_t *jl_lookup_generic_(jl_value_t *F, jl_value_t
 #define LOOP_BODY(_i) do { \
             i = _i; \
             entry = jl_atomic_load_relaxed(&call_cache[cache_idx[i]]); \
-            if (entry && nargs == jl_svec_len(entry->sig->parameters) && \
+            if (0 && entry && nargs == jl_svec_len(entry->sig->parameters) && \
                 sig_match_fast(FT, args, jl_svec_data(entry->sig->parameters), nargs) && \
                 world >= jl_atomic_load_relaxed(&entry->min_world) && world <= jl_atomic_load_relaxed(&entry->max_world)) { \
                 goto have_entry; \
@@ -4299,6 +4343,9 @@ STATIC_INLINE jl_method_instance_t *jl_lookup_generic_(jl_value_t *F, jl_value_t
             jl_method_instance_t *mfunc = entry->func.linfo;
             record_dispatch_statement_on_first_dispatch(mfunc);
         }
+        entry = NULL;
+        if (tt == NULL)
+            tt = arg_type_tuple(F, args, nargs);
     }
 
     jl_method_instance_t *mfunc;
@@ -4504,10 +4551,27 @@ struct ml_matches_env {
     size_t world;
     int lim;
     int include_ambiguous;
+    jl_datatype_t *mi_arg_dt;
+    size_t mi_arg_idx;
     // results:
     jl_value_t *t; // array of method matches
     jl_method_match_t *matc; // current working method match
 };
+
+static size_t mi_mro_position_in(jl_svec_t *mro, jl_value_t *cand_param)
+{
+    jl_value_t *cp = jl_unwrap_unionall(cand_param);
+    if (!jl_is_datatype(cp))
+        return (size_t)-1;
+    jl_typename_t *cand_name = ((jl_datatype_t*)cp)->name;
+    size_t mrolen = jl_svec_len(mro);
+    for (size_t i = 0; i < mrolen; i++) {
+        jl_value_t *anc = jl_svecref(mro, i);
+        if (jl_is_datatype(anc) && ((jl_datatype_t*)anc)->name == cand_name)
+            return i;
+    }
+    return (size_t)-1;
+}
 
 enum SIGNATURE_FULLY_COVERS {
     NOT_FULLY_COVERS = 0,
@@ -4559,6 +4623,8 @@ static int ml_matches_visitor(jl_typemap_entry_t *ml, struct typemap_intersectio
         closure->match.max_valid = max_world;
     jl_method_t *meth = ml->func.method;
     int only = jl_atomic_load_relaxed(&meth->dispatch_status) & METHOD_SIG_LATEST_ONLY;
+    if (closure->mi_arg_dt != NULL)
+        only = 0;
     if (closure->lim >= 0 && only) {
         if (closure->lim == 0) {
             closure->t = jl_an_empty_vec_any;
@@ -4910,6 +4976,8 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
         world,
         lim,
         include_ambiguous,
+        /* .mi_arg_dt  = */ NULL,
+        /* .mi_arg_idx = */ 0,
 
         /* outputs */
         /* .t = */ jl_an_empty_vec_any,
@@ -4917,11 +4985,12 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
         /* temporaries */
         /* .matc = */ NULL
     };
+    query_involves_mi((jl_value_t*)type, &env.mi_arg_dt, &env.mi_arg_idx);
     struct jl_typemap_assoc search = {(jl_value_t*)type, world, jl_emptysvec};
     jl_value_t *isect2 = NULL;
     JL_GC_PUSH6(&env.t, &env.matc, &env.match.env, &search.env, &env.match.ti, &isect2);
 
-    if (mc) {
+    if (0 && mc) {
         // first check the leaf cache if the type might have been put in there
         if (((jl_datatype_t*)unw)->isdispatchtuple) {
             jl_genericmemory_t *leafcache = jl_atomic_load_relaxed(&mc->leafcache);
@@ -5042,6 +5111,33 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
                     break;
                 }
             }
+        }
+        if (env.mi_arg_dt != NULL) {
+            jl_svec_t *qmro = jl_get_datatype_mro(env.mi_arg_dt);
+            JL_GC_PUSH1(&qmro);
+            size_t best_pos = (size_t)-1;
+            jl_method_match_t *best = NULL;
+            for (i = 0; i < len; i++) {
+                jl_method_match_t *matc = (jl_method_match_t*)jl_array_ptr_ref(env.t, i);
+                if (matc->fully_covers != FULLY_COVERS)
+                    continue;
+                jl_value_t *sig_unw = jl_unwrap_unionall((jl_value_t*)matc->method->sig);
+                if (!jl_is_tuple_type(sig_unw))
+                    continue;
+                if (env.mi_arg_idx >= jl_nparams(sig_unw))
+                    continue;
+                jl_value_t *cand_param = jl_tparam(sig_unw, env.mi_arg_idx);
+                if (jl_is_vararg(cand_param))
+                    cand_param = jl_unwrap_vararg(cand_param);
+                size_t pos = mi_mro_position_in(qmro, cand_param);
+                if (pos < best_pos) {
+                    best_pos = pos;
+                    best = matc;
+                }
+            }
+            if (best != NULL)
+                minmax = best;
+            JL_GC_POP();
         }
         //   - it may even dominate (be more specific than) some choices that are not fully-covering!
         //     move those into the subtype group, where we'll filter them out shortly after
