@@ -4551,8 +4551,7 @@ struct ml_matches_env {
     size_t world;
     int lim;
     int include_ambiguous;
-    jl_datatype_t *mi_arg_dt;
-    size_t mi_arg_idx;
+    int mi_in_query;
     // results:
     jl_value_t *t; // array of method matches
     jl_method_match_t *matc; // current working method match
@@ -4623,7 +4622,7 @@ static int ml_matches_visitor(jl_typemap_entry_t *ml, struct typemap_intersectio
         closure->match.max_valid = max_world;
     jl_method_t *meth = ml->func.method;
     int only = jl_atomic_load_relaxed(&meth->dispatch_status) & METHOD_SIG_LATEST_ONLY;
-    if (closure->mi_arg_dt != NULL)
+    if (closure->mi_in_query)
         only = 0;
     if (closure->lim >= 0 && only) {
         if (closure->lim == 0) {
@@ -4976,8 +4975,7 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
         world,
         lim,
         include_ambiguous,
-        /* .mi_arg_dt  = */ NULL,
-        /* .mi_arg_idx = */ 0,
+        /* .mi_in_query = */ 0,
 
         /* outputs */
         /* .t = */ jl_an_empty_vec_any,
@@ -4985,7 +4983,7 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
         /* temporaries */
         /* .matc = */ NULL
     };
-    query_involves_mi((jl_value_t*)type, &env.mi_arg_dt, &env.mi_arg_idx);
+    env.mi_in_query = query_involves_mi((jl_value_t*)type, NULL, NULL);
     struct jl_typemap_assoc search = {(jl_value_t*)type, world, jl_emptysvec};
     jl_value_t *isect2 = NULL;
     JL_GC_PUSH6(&env.t, &env.matc, &env.match.env, &search.env, &env.match.ti, &isect2);
@@ -5112,31 +5110,60 @@ static jl_value_t *ml_matches(jl_methtable_t *mt, jl_methcache_t *mc,
                 }
             }
         }
-        if (env.mi_arg_dt != NULL) {
-            jl_svec_t *qmro = jl_get_datatype_mro(env.mi_arg_dt);
-            JL_GC_PUSH1(&qmro);
-            size_t best_pos = (size_t)-1;
-            jl_method_match_t *best = NULL;
-            for (i = 0; i < len; i++) {
-                jl_method_match_t *matc = (jl_method_match_t*)jl_array_ptr_ref(env.t, i);
-                if (matc->fully_covers != FULLY_COVERS)
-                    continue;
-                jl_value_t *sig_unw = jl_unwrap_unionall((jl_value_t*)matc->method->sig);
-                if (!jl_is_tuple_type(sig_unw))
-                    continue;
-                if (env.mi_arg_idx >= jl_nparams(sig_unw))
-                    continue;
-                jl_value_t *cand_param = jl_tparam(sig_unw, env.mi_arg_idx);
-                if (jl_is_vararg(cand_param))
-                    cand_param = jl_unwrap_vararg(cand_param);
-                size_t pos = mi_mro_position_in(qmro, cand_param);
-                if (pos < best_pos) {
-                    best_pos = pos;
-                    best = matc;
+        if (env.mi_in_query) {
+            jl_value_t *qt_unw = jl_unwrap_unionall((jl_value_t*)type);
+            size_t nq = jl_is_tuple_type(qt_unw) ? jl_nparams(qt_unw) : 0;
+            jl_svec_t *mi_mros_svec = jl_alloc_svec(nq);
+            JL_GC_PUSH1(&mi_mros_svec);
+            size_t n_mi = 0;
+            for (size_t k = 0; k < nq; k++) {
+                jl_value_t *qp = jl_tparam(qt_unw, k);
+                if (jl_is_vararg(qp)) qp = jl_unwrap_vararg(qp);
+                qp = jl_unwrap_unionall(qp);
+                if (jl_is_datatype(qp) && dt_has_mi((jl_datatype_t*)qp)) {
+                    jl_svecset(mi_mros_svec, k, jl_get_datatype_mro((jl_datatype_t*)qp));
+                    n_mi++;
                 }
             }
-            if (best != NULL)
-                minmax = best;
+            if (n_mi > 0) {
+                jl_method_match_t *winner = NULL;
+                for (i = 0; i < len; i++) {
+                    jl_method_match_t *mi_match = (jl_method_match_t*)jl_array_ptr_ref(env.t, i);
+                    if (mi_match->fully_covers != FULLY_COVERS) continue;
+                    jl_value_t *sig_i = jl_unwrap_unionall((jl_value_t*)mi_match->method->sig);
+                    if (!jl_is_tuple_type(sig_i)) continue;
+                    int dominates_all = 1;
+                    for (j = 0; j < len; j++) {
+                        if (i == j) continue;
+                        jl_method_match_t *mj_match = (jl_method_match_t*)jl_array_ptr_ref(env.t, j);
+                        if (mj_match->fully_covers != FULLY_COVERS) continue;
+                        jl_value_t *sig_j = jl_unwrap_unionall((jl_value_t*)mj_match->method->sig);
+                        if (!jl_is_tuple_type(sig_j)) { dominates_all = 0; break; }
+                        int all_le = 1, some_lt = 0;
+                        for (size_t k = 0; k < nq; k++) {
+                            if (k >= jl_nparams(sig_i) || k >= jl_nparams(sig_j)) { all_le = 0; break; }
+                            jl_value_t *pi = jl_tparam(sig_i, k);
+                            if (jl_is_vararg(pi)) pi = jl_unwrap_vararg(pi);
+                            jl_value_t *pj = jl_tparam(sig_j, k);
+                            if (jl_is_vararg(pj)) pj = jl_unwrap_vararg(pj);
+                            jl_value_t *mro_k = jl_svecref(mi_mros_svec, k);
+                            if (mro_k != NULL) {
+                                size_t pos_i = mi_mro_position_in((jl_svec_t*)mro_k, pi);
+                                size_t pos_j = mi_mro_position_in((jl_svec_t*)mro_k, pj);
+                                if (pos_i > pos_j) { all_le = 0; break; }
+                                if (pos_i < pos_j) some_lt = 1;
+                            }
+                            else {
+                                if (!jl_subtype(pi, pj)) { all_le = 0; break; }
+                                if (!jl_subtype(pj, pi)) some_lt = 1;
+                            }
+                        }
+                        if (!all_le || !some_lt) { dominates_all = 0; break; }
+                    }
+                    if (dominates_all) { winner = mi_match; break; }
+                }
+                if (winner != NULL) minmax = winner;
+            }
             JL_GC_POP();
         }
         //   - it may even dominate (be more specific than) some choices that are not fully-covering!

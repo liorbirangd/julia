@@ -24,7 +24,7 @@ for (T, c) in (
         (Core.TypeMapEntry, [:sig, :simplesig, :guardsigs, :func, :isleafsig, :issimplesig, :va]),
         (Core.TypeMapLevel, []),
         (Core.TypeName, [:name, :module, :names, :wrapper, :hash, :n_uninitialized, :flags]),
-        (DataType, [:name, :super, :parameters, :instance, :hash]),
+        (DataType, [:name, :supers, :parameters, :instance, :hash]),
         (TypeVar, [:name, :ub, :lb]),
         (Core.Memory, [:length, :ptr]),
         (Core.GenericMemoryRef, [:mem, :ptr_or_offset]),
@@ -403,16 +403,16 @@ end
 abstract type Sup_{A,B} end
 abstract type Qux_{T} <: Sup_{Qux_{Int},T} end
 
-@test Qux_{Int}.super <: Sup_
-@test ===(Qux_{Int}, Qux_{Int}.super.parameters[1])
-@test ===(Qux_{Int}.super.parameters[2], Int)
-@test Qux_{Char}.super <: Sup_
-@test ===(Qux_{Int}, Qux_{Char}.super.parameters[1])
-@test ===(Qux_{Char}.super.parameters[2], Char)
+@test Qux_{Int}.supers[1] <: Sup_
+@test ===(Qux_{Int}, Qux_{Int}.supers[1].parameters[1])
+@test ===(Qux_{Int}.supers[1].parameters[2], Int)
+@test Qux_{Char}.supers[1] <: Sup_
+@test ===(Qux_{Int}, Qux_{Char}.supers[1].parameters[1])
+@test ===(Qux_{Char}.supers[1].parameters[2], Char)
 
-@test Qux_.body.super.parameters[1].super <: Sup_
-@test ===(Qux_{Int}, Qux_.body.super.parameters[1].super.parameters[1])
-@test ===(Int, Qux_.body.super.parameters[1].super.parameters[2])
+@test Qux_.body.supers[1].parameters[1].supers[1] <: Sup_
+@test ===(Qux_{Int}, Qux_.body.supers[1].parameters[1].supers[1].parameters[1])
+@test ===(Int, Qux_.body.supers[1].parameters[1].supers[1].parameters[2])
 
 mutable struct Foo_{T} x::Foo_{Int} end
 
@@ -1805,7 +1805,7 @@ export @bad
 end
 
 @M2982.bad(T2982)
-@test T2982.super === M2982.U
+@test T2982.supers[1] === M2982.U
 
 # issue #3221
 let x = fill(nothing, 1)
