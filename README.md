@@ -44,22 +44,66 @@ Internal C (`src/julia_internal.h`): `jl_get_datatype_mro`,
 - `test/experiments_extensibility.jl` (standalone) — SI/MI ×
   SD/MD across four scenarios and refactoring case.
 
-## 4. Building and running
+## 4. Setting up, building, and running
 
-Standard Julia build from the repo root:
+### WSL2 setup (Windows only)
 
-```sh
-make -j            # full build, ~10 min from clean; incremental after
-make clean         # in case of error due to packge loading, this clears
-                   # packages, rebuilding them in  the next make -j
+If you already have a Linux environment, skip to *Build dependencies*.
+From Windows PowerShell:
+
+```powershell
+wsl --install -d Ubuntu
 ```
 
-Run the suites:
+### Build dependencies (WSL / native Linux)
+
+On Debian/Ubuntu:
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential libatomic1 python3 gfortran \
+  perl wget m4 cmake pkg-config curl git
+```
+
+### Clone and check out this branch
+
+```sh
+git clone https://github.com/liorbirangd/julia.git
+cd julia
+git checkout inheritance-v2.0
+```
+
+### Build
+
+```sh
+make -j$(nproc)    # full build, ~10 min from clean; incremental after
+make clean         # if package loading errors out, this clears packages,
+                   # which will be rebuild later
+```
+
+### Run the suites
 
 ```sh
 make test-core                            # full regression, ~10–15 min
 make test-mi                              # MI tests, ~30s
 ./usr/bin/julia test/experiments_*.jl     # standalone experiments
+```
+
+### Visula Studio (optional)
+
+- Install the **WSL** and **Julia** extensions in VS.
+- Point the Julia extension to your custom build:
+  `/home/<user>/julia/usr/bin/julia`.
+
+Daily entry from Windows PowerShell:
+
+```powershell
+wsl -d Ubuntu
+```
+
+```sh
+cd ~/julia
+code .              # opens VS Code attached to WSL
 ```
 
 ## 5. Architecture
