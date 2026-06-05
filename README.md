@@ -1,175 +1,114 @@
-<a name="logo"/>
-<div align="center">
-<a href="https://julialang.org/" target="_blank">
-<img src="doc/src/assets/logo.svg" alt="Julia Logo" width="210" height="142"></img>
-</a>
-</div>
+# Multiple Inheritance Prototype — `inheritance-v2.0`
 
-<table>
-    <!-- Docs -->
-    <tr>
-        <td>Documentation</td>
-        <td>
-            <a href="https://docs.julialang.org"><img src='https://img.shields.io/badge/docs-v1-blue.svg'/></a>
-        </td>
-    </tr>
-    <!-- Continuous integration
-    To change the badge to point to a different pipeline, it is not sufficient to simply change the `?branch=` part.
-    You need to go to the Buildkite website and get the SVG URL for the correct pipeline. -->
-    <tr>
-        <td>Continuous integration</td>
-        <td>
-            <a href="https://buildkite.com/julialang/julia-master"><img src='https://badge.buildkite.com/f28e0d28b345f9fad5856ce6a8d64fffc7c70df8f4f2685cd8.svg?branch=master'/></a>
-            <a href="https://juliaci.github.io/julia-ci-timing/"><img src='https://img.shields.io/badge/CI-timing_tracking-blue'/></a>
-        </td>
-    </tr>
-    <!-- Coverage -->
-    <tr>
-        <td>Code coverage</td>
-        <td>
-            <a href='https://coveralls.io/github/JuliaLang/julia?branch=master'><img src='https://coveralls.io/repos/github/JuliaLang/julia/badge.svg?branch=master' alt='Coverage Status'/></a>
-            <a href="https://codecov.io/gh/JuliaLang/julia"><img src="https://codecov.io/gh/JuliaLang/julia/branch/master/graph/badge.svg?token=TckCRxc7HS"/></a>
-        </td>
-    </tr>
-</table>
+Adds multiple inheritance to Julia's nominal type system. Single-supertype
+behavior is unchanged, reuses the existing
+dispatch infrastructure.
 
-## The Julia Language
+## 1. Idea
 
-Julia is a high-level, high-performance dynamic language for technical
-computing. The main homepage for Julia can be found at
-[julialang.org](https://julialang.org/). This is the GitHub
-repository of Julia source code, including instructions for compiling
-and installing Julia, below.
+Each type gets an ordered list of *N* direct supertypes, with:
 
-## Resources
+1. Single-super types behave the same as on `master`.
+2. **C3 linearisation** gives every type one well-defined MRO
+   `[T, ..., Any]`.
+3. Dispatch picks the method whose parameter is earliest in the query's
+   MRO, simultaneously for every MI-typed argument.
 
-- **Homepage:** <https://julialang.org>
-- **Install:** <https://julialang.org/downloads/>
-- **Source code:** <https://github.com/JuliaLang/julia>
-- **Documentation:** <https://docs.julialang.org>
-- **Packages:** <https://julialang.org/packages/>
-- **Discussion forum:** <https://discourse.julialang.org>
-- **Zulip:** <https://julialang.zulipchat.com/>
-- **Slack:** <https://julialang.slack.com> (get an invite from <https://julialang.org/slack/>)
-- **YouTube:** <https://www.youtube.com/user/JuliaLanguage>
-- **Code coverage:** <https://coveralls.io/r/JuliaLang/julia>
+Syntax:
 
+```julia
+struct C <: A, B end
+abstract type A <: T1, T2 end
+```
 
-## Contributing to Julia
+Single-super syntax is unchanged.
 
-We welcome contributions from developers of all experience levels, including bug fixes,
-documentation improvements, tests, and performance enhancements.
+## 2. API
 
-New contributors are encouraged to start by reading [CONTRIBUTING.md](https://github.com/JuliaLang/julia/blob/master/CONTRIBUTING.md).
+| API | Description |
+|-----|-------------|
+| `struct A <: B, C end` | Ordered multi-super declaration. |
+| `T.supers` | `Core.SimpleVector` of direct supertypes. |
+| `Base.supertype(T)` | Full svec. **Changed** (was a single `DataType`). |
+| `Base.supertype(T, i)` | *i*-th direct super. |
+| `Base.mro(T)` / `Base.mro(T, i)` | C3 linearisation; throws on unlinearisable. |
 
-> [!IMPORTANT]
-> If your pull request contains substantial contributions from a generative AI tool, please disclose so with details, and review all changes before opening. This also applies to other content, such as issues, discussions, and comments.
+Internal C (`src/julia_internal.h`): `jl_get_datatype_mro`,
+`jl_find_ancestor`.
 
-### Learning Julia
+## 3. Tests
 
-- [**Learning resources**](https://julialang.org/learning/)
+- `test/mi.jl` (140 lines, default run, `make test-mi`).
+- `test/experiments_dispatch_behavior.jl` (standalone) — SI vs
+  MI vs MI with flipped supers order.
+- `test/experiments_extensibility.jl` (standalone) — SI/MI ×
+  SD/MD across four scenarios and refactoring case.
 
-## Binary Installation
+## 4. Building and running
 
-The recommended way of installing Julia is to use `juliaup` which will install
-the latest stable `julia` for you and help keep it up to date. It can also let
-you install and run different Julia versions simultaneously. Instructions for
-this can be found [here](https://julialang.org/downloads/). If you want to manually
-download specific Julia binaries, you can find those on the [Manual Downloads
-page](https://julialang.org/downloads/manual-downloads/). The downloads page also provides
-details on the [different tiers of
-support](https://julialang.org/downloads/support) for OS and
-platform combinations.
+Standard Julia build from the repo root:
 
-If everything works correctly, you will get a `julia` program and when you run
-it in a terminal or command prompt, you will see a Julia banner and an
-interactive prompt into which you can enter expressions for evaluation. You can
-read about [getting
-started](https://docs.julialang.org/en/v1/manual/getting-started/) in the
-manual.
+```sh
+make -j            # full build, ~10 min from clean; incremental after
+make clean         # in case of error due to packge loading, this clears
+                   # packages, rebuilding them in  the next make -j
+```
 
-**Note**: Although some OS package managers provide Julia, such
-installations are neither maintained nor endorsed by the Julia
-project. They may be outdated, broken and/or unmaintained. We
-recommend you use the official Julia binaries instead.
+Run the suites:
 
-## Building Julia
+```sh
+make test-core                            # full regression, ~10–15 min
+make test-mi                              # MI tests, ~30s
+./usr/bin/julia test/experiments_*.jl     # standalone experiments
+```
 
-First, make sure you have all the [required
-dependencies](https://github.com/JuliaLang/julia/blob/master/doc/src/devdocs/build/build.md#required-build-tools-and-external-libraries) installed.
-Then, acquire the source code by cloning the git repository:
+## 5. Architecture
 
-    git clone https://github.com/JuliaLang/julia.git
+Per-function breakdown in `mi_changes.csv` (88 rows).
 
-and then use the command prompt to change into the resulting julia directory. By default, you will be building the latest unstable version of
-Julia. However, most users should use the [most recent stable version](https://github.com/JuliaLang/julia/releases)
-of Julia. You can get this version by running: (replace `[tag]` with the desired tag)
+**A. Representation.** `jl_datatype_t.supers` is now `jl_svec_t*` (was
+`jl_datatype_t*`). Single-super constructors wrap with `jl_svec1`.
+Staticdata serialisation drops its old special case for super.
 
-    git checkout [tag]
+**B. Parsing.** flisp parser, JuliaSyntax, lowerer, deparser, and
+`_setsuper!` accept `struct A <: B, C, ... end`, lowering to
+`(call (core _setsuper!) name (call (core svec) ,@supers))`.
 
-To build the `julia` executable, run `make` from within the julia directory.
+**C. Bootstrap.** Every supers assignment in `jl_init_types`,
+`post_boot_hooks`, `jl_resolve_typegroup`, `inst_datatype_inner`, and
+`jl_reinstantiate_inner_types` writes an svec; resolution and the
+inline-alloc reachability check run over every super.
 
-Building Julia requires 2GiB of disk space and approximately 4GiB of virtual memory.
+**D. Chain walks.** Two C primitives replace every manual
+`while (xd != jl_any_type) xd = xd->supers`:
 
-**Note:** The build process will fail badly if any of the build directory's parent directories have spaces or other shell meta-characters such as `$` or `:` in their names (this is due to a limitation in GNU make).
+- `jl_get_datatype_mro(dt)` — fresh C3 svec `[dt, ..., Any]`; errors if
+  unlinearisable. No cache.
+- `jl_find_ancestor(dt, query)` — first MRO entry matching `query->name`;
+  `jl_any_type` if walked to Any; `NULL` if truncated.
 
-Once it is built, you can run the `julia` executable. From within the julia directory, run
+Migrations in `subtype.c`, `typemap.c`, `rtutils.c`, `staticdata_utils.c`,
+`ast.c`, `base/reflection.jl`, `base/experimental.jl`.
 
-    ./julia
+**E. Dispatch.** MI breaks two fast-path assumptions:
 
-Your first test of Julia determines whether your build is working
-properly. From the julia
-directory, type `make testall`. You should see output that
-lists a series of running tests; if they complete without error, you
-should be in good shape to start using Julia.
+- `METHOD_SIG_LATEST_ONLY` and the cache fast-paths (`jl_mt_assoc_by_type`,
+  `jl_method_lookup`, `jl_lookup_generic_`'s `call_cache` LOOP_BODY,
+  `ml_matches`' leaf check) are short-circuited when any query parameter
+  is MI (`dt_has_mi`).
+- **MI tie-break in `ml_matches`:** pick the `FULLY_COVERS` match that
+  dominates every other on every MI parameter (positions ≤ everywhere,
+  strictly < somewhere). Otherwise standard ambiguity applies.
+- `cache_method` now checks
+  `entry->func.linfo->def.method == definition` in both caches.
 
-You can read about [getting
-started](https://docs.julialang.org/en/v1/manual/getting-started/)
-in the manual.
+Helpers in `gf.c`: `dt_has_mi`, `query_involves_mi`, `mi_mro_position_in`.
 
-Detailed build instructions, should they be necessary,
-are included in the [build documentation](https://github.com/JuliaLang/julia/blob/master/doc/src/devdocs/build/build.md).
+## 6. Known limitations
 
-### Uninstalling Julia
-
-By default, Julia does not install anything outside the directory it was cloned
-into and `~/.julia`. Julia and the vast majority of Julia packages can be
-completely uninstalled by deleting these two directories.
-
-## Source Code Organization
-
-The Julia source code is organized as follows:
-
-| Directory         | Contents                                                           |
-| -                 | -                                                                  |
-| `base/`           | source code for the Base module (part of Julia's standard library) |
-| `cli/`            | source for the command line interface/REPL                         |
-| `contrib/`        | miscellaneous scripts                                              |
-| `deps/`           | external dependencies                                              |
-| `doc/src/`        | source for the user manual                                         |
-| `etc/`            | contains `startup.jl`                                              |
-| `src/`            | source for Julia language core                                     |
-| `stdlib/`         | source code for other standard library packages                    |
-| `test/`           | test suites                                                        |
-
-## Terminal, Editors and IDEs
-
-The Julia REPL is quite powerful. See the section in the manual on
-[the Julia REPL](https://docs.julialang.org/en/v1/stdlib/REPL/)
-for more details.
-
-On Windows, we highly recommend running Julia in a modern terminal,
-such as [Windows Terminal from the Microsoft Store](https://aka.ms/terminal).
-
-Support for editing Julia is available for many
-[widely used editors](https://github.com/JuliaEditorSupport):
-[Emacs](https://github.com/JuliaEditorSupport/julia-emacs),
-[Vim](https://github.com/JuliaEditorSupport/julia-vim),
-[Sublime Text](https://github.com/JuliaEditorSupport/Julia-sublime), and many
-others.
-
-For users who prefer IDEs, we recommend using VS Code with the
-[julia-vscode](https://www.julia-vscode.org/) plugin.\
-For notebook users, [Jupyter](https://jupyter.org/) notebook support is available through the
-[IJulia](https://github.com/JuliaLang/IJulia.jl) package, and
-the [Pluto.jl](https://github.com/fonsp/Pluto.jl) package provides Pluto notebooks.
+- **No MRO cache** — recomputed on every call.
+- **Coarse cache disabling** — any MI-touching query bypasses all cache
+  fast-paths.
+- **Strict `equiv_type`** — supers svecs must match element-by-element;
+  reordering supers is a redefinition.
+- **Parametric and Union MI untested**.
